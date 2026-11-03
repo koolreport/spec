@@ -1,0 +1,32 @@
+{
+  "version": 0,
+  "data": {
+    "pivot": {
+      "source": "automaker",
+      "query": "SELECT YEAR(o.orderDate) AS year, p.productLine, d.quantityOrdered * d.priceEach AS sales FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber JOIN products p ON p.productCode = d.productCode WHERE p.productLine IN ('Classic Cars', 'Motorcycles')",
+      "steps": [
+        {
+          "pivot": {
+            "rows": [
+              "year"
+            ],
+            "columns": [
+              "productLine"
+            ],
+            "aggregates": {
+              "sum": [
+                "sales"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "pivot.PivotTable",
+      "data": "pivot"
+    }
+  ]
+}

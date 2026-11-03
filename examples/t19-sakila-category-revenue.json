@@ -1,0 +1,21 @@
+{
+  "version": 0,
+  "data": {
+    "categories": {
+      "source": "sakila",
+      "query": "SELECT c.name AS category, SUM(p.amount) AS revenue FROM payment p JOIN rental r ON r.rental_id = p.rental_id JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film_category fc ON fc.film_id = i.film_id JOIN category c ON c.category_id = fc.category_id GROUP BY c.name ORDER BY revenue DESC LIMIT 3"
+    }
+  },
+  "layout": [
+    {
+      "widget": "google.BarChart",
+      "data": "categories",
+      "columns": {
+        "category": {},
+        "revenue": {
+          "type": "number"
+        }
+      }
+    }
+  ]
+}

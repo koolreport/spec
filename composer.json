@@ -1,0 +1,20 @@
+{
+    "name": "koolreport/spec",
+    "description": "Declarative KoolReport reports: describe data, pipeline and widgets in JSON; validated before running, no PHP code in the report",
+    "keywords": ["koolreport", "report", "declarative", "json", "spec", "ai", "php reporting"],
+    "homepage": "https://www.koolreport.com",
+    "type": "library",
+    "license": "MIT",
+    "authors": [{"name": "KoolPHP Inc", "homepage": "https://www.koolphp.net"}],
+    "require": {
+        "php": ">=7.0",
+        "koolreport/core": "^6.8"
+    },
+    "suggest": {
+        "symfony/yaml": "To write specs in YAML as well as JSON",
+        "koolreport/pro": "For the Pro widgets (chartjs, apexcharts, echarts, datagrid, pivot, ...)"
+    },
+    "autoload": {
+        "psr-4": {"koolreport\\spec\\": "src/"}
+    }
+}

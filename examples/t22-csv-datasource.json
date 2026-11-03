@@ -1,0 +1,39 @@
+{
+  "version": 0,
+  "data": {
+    "sales": {
+      "source": "sales_csv",
+      "steps": [
+        {
+          "group": {
+            "by": "productLine",
+            "sum": [
+              "dollar_sales"
+            ]
+          }
+        },
+        {
+          "sort": {
+            "dollar_sales": "desc"
+          }
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "sales",
+      "columns": {
+        "productLine": {
+          "label": "Product line"
+        },
+        "dollar_sales": {
+          "label": "Sales",
+          "type": "number",
+          "decimals": 2
+        }
+      }
+    }
+  ]
+}

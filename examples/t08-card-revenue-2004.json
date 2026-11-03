@@ -1,0 +1,22 @@
+{
+  "version": 0,
+  "data": {
+    "revenue": {
+      "source": "automaker",
+      "query": "SELECT SUM(d.quantityOrdered * d.priceEach) AS revenue FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber WHERE YEAR(o.orderDate) = 2004"
+    }
+  },
+  "layout": [
+    {
+      "widget": "Card",
+      "data": "revenue",
+      "title": "Revenue 2004",
+      "value": "revenue",
+      "format": {
+        "value": {
+          "prefix": "$"
+        }
+      }
+    }
+  ]
+}

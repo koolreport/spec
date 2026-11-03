@@ -1,0 +1,429 @@
+<?php
+/**
+ * Safe expressions for report specs: parsed and evaluated without eval(), so a spec (which may
+ * be written by an AI assistant or an end user) can never run PHP.
+ *
+ * Syntax
+ *   numbers 12, 3.5; strings 'text' or "text"; true, false, null
+ *   columns by name: price, qty; any name with [brackets]: [unit price]
+ *   arithmetic + - * / %, text join &, comparisons == != < <= > >=, and or not, a ? b : c
+ *   functions: round(x[, decimals]) floor ceil abs min max if(cond, a, b) coalesce(a, b, ...)
+ *              concat(a, b, ...) upper lower trim length substr(s, start[, length])
+ *              year(date) month(date) day(date) date(date, format) number(x[, decimals])
+ *
+ * @category  Spec
+ * @package   KoolReport
+ * @author    KoolPHP Inc <support@koolphp.net>
+ * @copyright 2017-2028 KoolPHP Inc
+ * @license   MIT License https://www.koolreport.com/license#mit-license
+ * @link      https://www.koolphp.net
+ */
+
+namespace koolreport\spec;
+
+class Expression
+{
+    protected static $functions = array(
+        "round" => array(1, 2), "floor" => array(1, 1), "ceil" => array(1, 1), "abs" => array(1, 1),
+        "min" => array(1, 99), "max" => array(1, 99), "if" => array(3, 3), "coalesce" => array(1, 99),
+        "concat" => array(1, 99), "upper" => array(1, 1), "lower" => array(1, 1), "trim" => array(1, 1),
+        "length" => array(1, 1), "substr" => array(2, 3), "year" => array(1, 1), "month" => array(1, 1),
+        "day" => array(1, 1), "date" => array(2, 2), "number" => array(1, 2),
+    );
+
+    protected $tokens;
+    protected $pos;
+    protected $source;
+
+    /**
+     * Parse an expression into a function of a row
+     *
+     * @param string $source The expression
+     *
+     * @return \Closure function(array $row): mixed
+     * @throws SpecException When the expression is not valid
+     */
+    public static function compile($source)
+    {
+        $ast = static::parse($source);
+        return function ($row) use ($ast) {
+            return Expression::evaluate($ast, $row);
+        };
+    }
+
+    /**
+     * Parse an expression into a syntax tree
+     *
+     * @param string $source The expression
+     *
+     * @return array The tree
+     * @throws SpecException When the expression is not valid
+     */
+    public static function parse($source)
+    {
+        $parser = new static();
+        $parser->source = (string)$source;
+        $parser->tokens = $parser->tokenize($parser->source);
+        $parser->pos = 0;
+        $ast = $parser->ternary();
+        if ($parser->peek() !== null) {
+            $parser->fail("unexpected \"" . $parser->peek()[1] . "\"");
+        }
+        return $ast;
+    }
+
+    /**
+     * The column names an expression reads
+     *
+     * @param array $ast A parsed expression
+     *
+     * @return array Column names
+     */
+    public static function columns($ast)
+    {
+        if ($ast[0] === "col") {
+            return array($ast[1]);
+        }
+        $names = array();
+        foreach (array_slice($ast, 1) as $part) {
+            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
+                $names = array_merge($names, static::columns($part));
+            } elseif (is_array($part)) {
+                foreach ($part as $arg) {
+                    if (is_array($arg)) {
+                        $names = array_merge($names, static::columns($arg));
+                    }
+                }
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    protected function fail($message)
+    {
+        throw new SpecException("Expression \"" . $this->source . "\": " . $message);
+    }
+
+    protected function tokenize($s)
+    {
+        $tokens = array();
+        $n = strlen($s);
+        for ($i = 0; $i < $n;) {
+            $c = $s[$i];
+            if (ctype_space($c)) {
+                $i++;
+            } elseif (ctype_digit($c) || ($c === "." && $i + 1 < $n && ctype_digit($s[$i + 1]))) {
+                preg_match('/\G\d*\.?\d+(?:[eE][+-]?\d+)?|\G\d+/', $s, $m, 0, $i);
+                $tokens[] = array("num", $m[0] + 0);
+                $i += strlen($m[0]);
+            } elseif ($c === "'" || $c === '"') {
+                $j = $i + 1;
+                $text = "";
+                while ($j < $n && $s[$j] !== $c) {
+                    if ($s[$j] === "\\" && $j + 1 < $n) {
+                        $j++;
+                    }
+                    $text .= $s[$j];
+                    $j++;
+                }
+                if ($j >= $n) {
+                    $this->fail("unterminated string");
+                }
+                $tokens[] = array("str", $text);
+                $i = $j + 1;
+            } elseif ($c === "[") {
+                $j = strpos($s, "]", $i);
+                if ($j === false) {
+                    $this->fail("missing ]");
+                }
+                $tokens[] = array("col", substr($s, $i + 1, $j - $i - 1));
+                $i = $j + 1;
+            } elseif (ctype_alpha($c) || $c === "_") {
+                preg_match('/\G[A-Za-z_][A-Za-z0-9_]*/', $s, $m, 0, $i);
+                $word = $m[0];
+                $lower = strtolower($word);
+                if (in_array($lower, array("and", "or", "not"))) {
+                    $tokens[] = array("op", $lower);
+                } elseif (in_array($lower, array("true", "false", "null"))) {
+                    $tokens[] = array("lit", $lower === "null" ? null : $lower === "true");
+                } else {
+                    $tokens[] = array("name", $word);
+                }
+                $i += strlen($word);
+            } else {
+                $two = substr($s, $i, 2);
+                if (in_array($two, array("==", "!=", "<=", ">=", "&&", "||"))) {
+                    $map = array("&&" => "and", "||" => "or");
+                    $tokens[] = array("op", isset($map[$two]) ? $map[$two] : $two);
+                    $i += 2;
+                } elseif (strpos("+-*/%&<>!?:(),", $c) !== false) {
+                    $tokens[] = array("op", $c === "!" ? "not" : $c);
+                    $i++;
+                } else {
+                    $this->fail("unexpected character \"$c\"");
+                }
+            }
+        }
+        return $tokens;
+    }
+
+    protected function peek()
+    {
+        return isset($this->tokens[$this->pos]) ? $this->tokens[$this->pos] : null;
+    }
+
+    protected function accept($op)
+    {
+        $t = $this->peek();
+        if ($t !== null && $t[0] === "op" && $t[1] === $op) {
+            $this->pos++;
+            return true;
+        }
+        return false;
+    }
+
+    protected function expect($op)
+    {
+        if (!$this->accept($op)) {
+            $t = $this->peek();
+            $this->fail("expected \"$op\"" . ($t ? " before \"" . (is_scalar($t[1]) ? $t[1] : "") . "\"" : " at the end"));
+        }
+    }
+
+    protected function ternary()
+    {
+        $cond = $this->orExpr();
+        if ($this->accept("?")) {
+            $a = $this->ternary();
+            $this->expect(":");
+            $b = $this->ternary();
+            return array("if", $cond, $a, $b);
+        }
+        return $cond;
+    }
+
+    protected function orExpr()
+    {
+        $left = $this->andExpr();
+        while ($this->accept("or")) {
+            $left = array("or", $left, $this->andExpr());
+        }
+        return $left;
+    }
+
+    protected function andExpr()
+    {
+        $left = $this->notExpr();
+        while ($this->accept("and")) {
+            $left = array("and", $left, $this->notExpr());
+        }
+        return $left;
+    }
+
+    protected function notExpr()
+    {
+        if ($this->accept("not")) {
+            return array("not", $this->notExpr());
+        }
+        return $this->comparison();
+    }
+
+    protected function comparison()
+    {
+        $left = $this->additive();
+        foreach (array("==", "!=", "<=", ">=", "<", ">") as $op) {
+            if ($this->accept($op)) {
+                return array("cmp", $op, $left, $this->additive());
+            }
+        }
+        return $left;
+    }
+
+    protected function additive()
+    {
+        $left = $this->multiplicative();
+        while (true) {
+            foreach (array("+", "-", "&") as $op) {
+                if ($this->accept($op)) {
+                    $left = array("bin", $op, $left, $this->multiplicative());
+                    continue 2;
+                }
+            }
+            return $left;
+        }
+    }
+
+    protected function multiplicative()
+    {
+        $left = $this->unary();
+        while (true) {
+            foreach (array("*", "/", "%") as $op) {
+                if ($this->accept($op)) {
+                    $left = array("bin", $op, $left, $this->unary());
+                    continue 2;
+                }
+            }
+            return $left;
+        }
+    }
+
+    protected function unary()
+    {
+        if ($this->accept("-")) {
+            return array("neg", $this->unary());
+        }
+        return $this->primary();
+    }
+
+    protected function primary()
+    {
+        $t = $this->peek();
+        if ($t === null) {
+            $this->fail("unexpected end");
+        }
+        $this->pos++;
+        switch ($t[0]) {
+        case "num":
+        case "str":
+        case "lit":
+            return array("lit", $t[1]);
+        case "col":
+            return array("col", $t[1]);
+        case "name":
+            if ($this->accept("(")) {
+                $name = strtolower($t[1]);
+                if (!isset(static::$functions[$name])) {
+                    $this->fail("unknown function \"{$t[1]}\" (available: " . implode(", ", array_keys(static::$functions)) . ")");
+                }
+                $args = array();
+                if (!$this->accept(")")) {
+                    do {
+                        $args[] = $this->ternary();
+                    } while ($this->accept(","));
+                    $this->expect(")");
+                }
+                list($min, $max) = static::$functions[$name];
+                if (count($args) < $min || count($args) > $max) {
+                    $this->fail("$name() takes " . ($min === $max ? $min : "$min to $max") . " argument(s), " . count($args) . " given");
+                }
+                return array("call", $name, $args);
+            }
+            return array("col", $t[1]);
+        case "op":
+            if ($t[1] === "(") {
+                $inner = $this->ternary();
+                $this->expect(")");
+                return $inner;
+            }
+        }
+        $this->fail("unexpected \"" . $t[1] . "\"");
+    }
+
+    /**
+     * Evaluate a parsed expression for a row
+     *
+     * @param array $ast The tree from parse()
+     * @param array $row Column => value
+     *
+     * @return mixed
+     */
+    public static function evaluate($ast, $row)
+    {
+        switch ($ast[0]) {
+        case "lit":
+            return $ast[1];
+        case "col":
+            return array_key_exists($ast[1], $row) ? $row[$ast[1]] : null;
+        case "neg":
+            $v = static::evaluate($ast[1], $row);
+            return $v === null ? null : -static::num($v);
+        case "not":
+            return !static::evaluate($ast[1], $row);
+        case "and":
+            return static::evaluate($ast[1], $row) && static::evaluate($ast[2], $row);
+        case "or":
+            return static::evaluate($ast[1], $row) || static::evaluate($ast[2], $row);
+        case "if":
+            return static::evaluate($ast[1], $row) ? static::evaluate($ast[2], $row) : static::evaluate($ast[3], $row);
+        case "cmp":
+            $a = static::evaluate($ast[2], $row);
+            $b = static::evaluate($ast[3], $row);
+            switch ($ast[1]) {
+            case "==": return $a == $b;
+            case "!=": return $a != $b;
+            case "<": return $a < $b;
+            case "<=": return $a <= $b;
+            case ">": return $a > $b;
+            case ">=": return $a >= $b;
+            }
+            break;
+        case "bin":
+            $a = static::evaluate($ast[2], $row);
+            $b = static::evaluate($ast[3], $row);
+            if ($ast[1] === "&") {
+                return (string)$a . (string)$b;
+            }
+            if ($a === null || $b === null) {
+                return null;
+            }
+            $a = static::num($a);
+            $b = static::num($b);
+            switch ($ast[1]) {
+            case "+": return $a + $b;
+            case "-": return $a - $b;
+            case "*": return $a * $b;
+            case "/": return $b == 0 ? null : $a / $b;
+            case "%": return $b == 0 ? null : fmod($a, $b);
+            }
+            break;
+        case "call":
+            $args = array();
+            foreach ($ast[2] as $arg) {
+                $args[] = static::evaluate($arg, $row);
+            }
+            return static::call($ast[1], $args);
+        }
+        return null;
+    }
+
+    protected static function num($v)
+    {
+        return is_numeric($v) ? $v + 0 : 0;
+    }
+
+    protected static function call($name, $a)
+    {
+        switch ($name) {
+        case "round": return $a[0] === null ? null : round(static::num($a[0]), isset($a[1]) ? (int)$a[1] : 0);
+        case "floor": return $a[0] === null ? null : floor(static::num($a[0]));
+        case "ceil": return $a[0] === null ? null : ceil(static::num($a[0]));
+        case "abs": return $a[0] === null ? null : abs(static::num($a[0]));
+        case "min": return min(array_map(array(get_called_class(), "num"), $a));
+        case "max": return max(array_map(array(get_called_class(), "num"), $a));
+        case "if": return $a[0] ? $a[1] : $a[2];
+        case "coalesce":
+            foreach ($a as $v) {
+                if ($v !== null && $v !== "") {
+                    return $v;
+                }
+            }
+            return null;
+        case "concat": return implode("", array_map("strval", $a));
+        case "upper": return strtoupper((string)$a[0]);
+        case "lower": return strtolower((string)$a[0]);
+        case "trim": return trim((string)$a[0]);
+        case "length": return strlen((string)$a[0]);
+        case "substr": return isset($a[2]) ? substr((string)$a[0], (int)$a[1], (int)$a[2]) : substr((string)$a[0], (int)$a[1]);
+        case "year":
+        case "month":
+        case "day":
+            $t = $a[0] === null ? false : strtotime((string)$a[0]);
+            return $t === false ? null : (int)date(array("year" => "Y", "month" => "n", "day" => "j")[$name], $t);
+        case "date":
+            $t = $a[0] === null ? false : strtotime((string)$a[0]);
+            return $t === false ? null : date((string)$a[1], $t);
+        case "number": return $a[0] === null ? null : number_format(static::num($a[0]), isset($a[1]) ? (int)$a[1] : 0);
+        }
+        return null;
+    }
+}

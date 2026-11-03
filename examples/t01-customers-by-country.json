@@ -1,0 +1,25 @@
+{
+  "version": 0,
+  "title": "Customers by country",
+  "data": {
+    "countries": {
+      "source": "automaker",
+      "query": "SELECT country, COUNT(*) AS customers FROM customers GROUP BY country ORDER BY customers DESC"
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "countries",
+      "columns": {
+        "country": {
+          "label": "Country"
+        },
+        "customers": {
+          "label": "Customers",
+          "type": "number"
+        }
+      }
+    }
+  ]
+}

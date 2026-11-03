@@ -1,0 +1,39 @@
+{
+  "version": 0,
+  "data": {
+    "margins": {
+      "source": "automaker",
+      "query": "SELECT productName, MSRP, buyPrice FROM products",
+      "steps": [
+        {
+          "calculate": {
+            "margin": "MSRP - buyPrice"
+          }
+        },
+        {
+          "sort": {
+            "margin": "desc"
+          }
+        },
+        {
+          "limit": 3
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "margins",
+      "columns": {
+        "productName": {
+          "label": "Product"
+        },
+        "margin": {
+          "type": "number",
+          "decimals": 2
+        }
+      }
+    }
+  ]
+}

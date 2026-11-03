@@ -1,0 +1,50 @@
+{
+  "version": 0,
+  "data": {
+    "targets": {
+      "rows": [
+        {
+          "productLine": "Classic Cars",
+          "target": 1700000
+        },
+        {
+          "productLine": "Motorcycles",
+          "target": 600000
+        },
+        {
+          "productLine": "Planes",
+          "target": 450000
+        }
+      ]
+    },
+    "actuals": {
+      "source": "automaker",
+      "query": "SELECT p.productLine, SUM(d.quantityOrdered * d.priceEach) AS actual FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber JOIN products p ON p.productCode = d.productCode WHERE YEAR(o.orderDate) = 2004 GROUP BY p.productLine"
+    },
+    "compare": {
+      "join": {
+        "left": "targets",
+        "right": "actuals",
+        "on": {
+          "productLine": "productLine"
+        }
+      }
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "compare",
+      "columns": {
+        "productLine": {},
+        "target": {
+          "type": "number"
+        },
+        "actual": {
+          "type": "number",
+          "format": "number(value, 2)"
+        }
+      }
+    }
+  ]
+}

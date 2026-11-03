@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "data": {
+    "sales": {
+      "source": "automaker",
+      "query": "SELECT p.productLine, SUM(d.quantityOrdered * d.priceEach) AS sales FROM orderdetails d JOIN products p ON p.productCode = d.productCode GROUP BY p.productLine ORDER BY sales DESC"
+    }
+  },
+  "layout": [
+    {
+      "widget": "google.ColumnChart",
+      "data": "sales",
+      "title": "Sales by product line",
+      "columns": {
+        "productLine": {},
+        "sales": {
+          "type": "number",
+          "prefix": "$"
+        }
+      }
+    }
+  ]
+}

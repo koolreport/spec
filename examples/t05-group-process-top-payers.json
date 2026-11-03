@@ -1,0 +1,43 @@
+{
+  "version": 0,
+  "data": {
+    "top": {
+      "source": "automaker",
+      "query": "SELECT c.customerName, p.amount FROM payments p JOIN customers c ON c.customerNumber = p.customerNumber",
+      "steps": [
+        {
+          "group": {
+            "by": "customerName",
+            "sum": [
+              "amount"
+            ]
+          }
+        },
+        {
+          "sort": {
+            "amount": "desc"
+          }
+        },
+        {
+          "limit": 5
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "top",
+      "columns": {
+        "customerName": {
+          "label": "Customer"
+        },
+        "amount": {
+          "label": "Total paid",
+          "type": "number",
+          "decimals": 2
+        }
+      }
+    }
+  ]
+}

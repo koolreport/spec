@@ -1,0 +1,38 @@
+{
+  "version": 0,
+  "data": {
+    "quarters": {
+      "source": "automaker",
+      "query": "SELECT paymentDate, amount FROM payments WHERE YEAR(paymentDate) = 2004",
+      "steps": [
+        {
+          "timeBucket": {
+            "paymentDate": "quarter"
+          }
+        },
+        {
+          "group": {
+            "by": "paymentDate",
+            "sum": [
+              "amount"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "google.ColumnChart",
+      "data": "quarters",
+      "columns": {
+        "paymentDate": {
+          "label": "Quarter"
+        },
+        "amount": {
+          "type": "number"
+        }
+      }
+    }
+  ]
+}

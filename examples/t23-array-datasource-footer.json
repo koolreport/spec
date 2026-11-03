@@ -1,0 +1,41 @@
+{
+  "version": 0,
+  "data": {
+    "regions": {
+      "rows": [
+        {
+          "region": "North",
+          "sales": 120500
+        },
+        {
+          "region": "South",
+          "sales": 98750
+        },
+        {
+          "region": "East",
+          "sales": 143200
+        },
+        {
+          "region": "West",
+          "sales": 87300
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "widget": "Table",
+      "data": "regions",
+      "showFooter": true,
+      "columns": {
+        "region": {
+          "footerText": "Total"
+        },
+        "sales": {
+          "type": "number",
+          "footer": "sum"
+        }
+      }
+    }
+  ]
+}

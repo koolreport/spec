@@ -1,0 +1,30 @@
+{
+  "version": 0,
+  "params": {
+    "year": {
+      "type": "integer",
+      "default": 2004
+    }
+  },
+  "data": {
+    "sales": {
+      "source": "automaker",
+      "query": "SELECT p.productLine, SUM(d.quantityOrdered * d.priceEach) AS sales FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber JOIN products p ON p.productCode = d.productCode WHERE YEAR(o.orderDate) = :year GROUP BY p.productLine",
+      "params": {
+        ":year": "@year"
+      }
+    }
+  },
+  "layout": [
+    {
+      "widget": "google.ColumnChart",
+      "data": "sales",
+      "columns": {
+        "productLine": {},
+        "sales": {
+          "type": "number"
+        }
+      }
+    }
+  ]
+}
