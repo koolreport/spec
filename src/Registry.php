@@ -69,6 +69,41 @@ class Registry
     public static $aggregates = array("sum", "count", "avg", "min", "max");
 
     /**
+     * The Composer package a KoolReport class comes from: "core" for koolreport\widgets\..., else the
+     * second namespace segment (koolreport\chartjs\LineChart => "chartjs"). Everything but core is part
+     * of KoolReport Pro.
+     *
+     * @param string $class Fully qualified class name
+     *
+     * @return string|null
+     */
+    public static function packageOf($class)
+    {
+        $parts = explode("\\", ltrim($class, "\\"));
+        if (count($parts) < 3 || strtolower($parts[0]) !== "koolreport") {
+            return null;
+        }
+        return in_array($parts[1], array("widgets", "processes", "core", "datasources")) ? "core" : $parts[1];
+    }
+
+    /**
+     * What to say when a class is not installed: Pro packages name KoolReport Pro and where to get it.
+     *
+     * @param string $what  What needs it, e.g. "\"chartjs.LineChart\""
+     * @param string $class The class that is missing
+     *
+     * @return string
+     */
+    public static function missingMessage($what, $class)
+    {
+        $package = static::packageOf($class);
+        if ($package !== null && $package !== "core") {
+            return "$what needs KoolReport Pro (package koolreport/$package), which is not installed: https://www.koolreport.com/pro";
+        }
+        return "$what ($class) is not an installed KoolReport widget";
+    }
+
+    /**
      * The class a widget name refers to
      *
      * @param string $name "Table", "google.ColumnChart" or a full koolreport\ class name

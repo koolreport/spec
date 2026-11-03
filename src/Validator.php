@@ -263,7 +263,7 @@ class Validator
             return;
         }
         if (in_array($name, array("pivot", "cube"), true) && !call_user_func($this->classExists, Registry::$steps[$name], null)) {
-            $this->error($path, "needs the koolreport/$name package, which is not installed");
+            $this->error($path, Registry::missingMessage("The \"$name\" step", Registry::$steps[$name]));
         }
         $columnMap = function ($what) use ($path, $p) {
             if (!$this->isObject($p)) {
@@ -430,7 +430,7 @@ class Validator
         if ($class === null) {
             $this->error("$path.widget", "unknown widget name \"" . (is_string($node["widget"]) ? $node["widget"] : "") . "\"; use e.g. \"Table\", \"Card\", \"google.ColumnChart\", \"chartjs.LineChart\", \"datagrid.DataTables\", \"pivot.PivotTable\"");
         } elseif (!call_user_func($this->classExists, $class, "koolreport\\core\\Widget")) {
-            $this->error("$path.widget", "\"{$node["widget"]}\" ($class) is not an installed KoolReport widget");
+            $this->error("$path.widget", Registry::missingMessage("\"{$node["widget"]}\"", $class));
         }
         // A Card may show a literal number; everything else reads a data store.
         $needsData = !($class === "koolreport\\widgets\\koolphp\\Card" && isset($node["value"]) && is_numeric($node["value"]));
