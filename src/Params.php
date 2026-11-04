@@ -345,8 +345,8 @@ class Params
      * The value of "name", "name.start", "name.end" or "name.all"
      *
      * @param string $ref   The reference, without "@"
-     * @param bool   $forSql True when binding into SQL: an "all" list binds array("") so that
-     *                      "IN (:x)" stays valid SQL, and a range end is the end of its day
+     * @param bool   $forSql True when binding into SQL: "all" binds '' (a list: array("") so that
+     *                      "IN (:x)" stays valid SQL), and a range end is the end of its day
      *
      * @return mixed
      */
@@ -356,6 +356,10 @@ class Params
         $name = $parts[0];
         $value = isset($this->values[$name]) ? $this->values[$name] : null;
         if (!isset($parts[1])) {
+            if ($forSql && $this->isAll($name) && !is_array($value)) {
+                // "All" binds '' whatever the type, so (:x = '' OR column = :x) works for numbers too
+                return "";
+            }
             if ($forSql && is_array($value) && ($value === array() || isset($value[0]))) {
                 return $value === array() ? array("") : $value;
             }

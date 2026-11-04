@@ -129,6 +129,9 @@ check("get: range start", $p->get("period.start") === "2024-01-01");
 check("get: range end, for SQL to the end of the day", $p->get("period.end", true) === "2024-03-31 23:59:59" && $p->get("period.end") === "2024-03-31");
 check("get: .all", $p->get("lines.all") === 1 && $p->get("country.all") === 1);
 check("get: an all list binds array('') in SQL so IN (...) stays valid", $p->get("lines", true) === array(""));
+$numAll = new Params(array("store" => array("type" => "integer", "options" => array(1, 2), "allowAll" => true, "default" => "all")), array(), $opts);
+check("get: an all integer binds '' in SQL, like a string", $numAll->get("store", true) === "" && $numAll->get("store") === null && $numAll->get("store.all") === 1);
+check("get: a chosen integer binds the number", (new Params(array("store" => array("type" => "integer", "options" => array(1, 2), "allowAll" => true)), array("store" => "2"), $opts))->get("store", true) === 2);
 check("reference: parses", Params::reference("@period.start") === array("period", "start") && Params::reference("@top") === array("top", null));
 check("reference: rejects others", Params::reference("@a.b") === null && Params::reference("a") === null && Params::reference("@1x") === null);
 check("display: range, label, list, all", $p->display("period") === "2024-01-01 – 2024-03-31" && $p->display("grade") === "Good"
