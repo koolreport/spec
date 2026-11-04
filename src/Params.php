@@ -33,6 +33,7 @@ class Params
     protected $values = array();
     protected $all = array();
     protected $notices = array();
+    protected $choices = array();
 
     /**
      * @param array $defs    The spec's "params"
@@ -81,7 +82,17 @@ class Params
             return array(true, null, true);
         }
         if ($type === "list") {
-            $items = is_array($value) ? array_values($value) : array($value);
+            // "" items are the marker a form sends so that "nothing chosen" is not "not given"
+            $items = array_values(array_filter(is_array($value) ? $value : array($value), function ($item) {
+                return $item !== "";
+            }));
+            if (!$items) {
+                // nothing chosen: All when allowed; the default instead when there is one
+                if ($allowAll) {
+                    return array(true, null, true);
+                }
+                return empty($def["default"]) ? array(true, array(), false) : array(false, null, false);
+            }
             $typed = array();
             foreach ($items as $item) {
                 list($ok, $v) = $this->scalar($def, $item);
@@ -191,6 +202,93 @@ class Params
     }
 
     /**
+     * Limit a param to choices taken from data (options {"data": ...}). A value that is not among
+     * them, such as a city left over after its country changed, becomes the default when that is
+     * a choice, else "all" when allowed, else the first choice (a list: nothing).
+     *
+     * @param string $name    The param
+     * @param array  $choices List of array(value, label)
+     *
+     * @return void
+     */
+    public function restrict($name, $choices)
+    {
+        $def = $this->defs[$name];
+        $plain = $def;
+        unset($plain["options"], $plain["min"], $plain["max"]);
+        $typed = array();
+        foreach ($choices as $choice) {
+            list($ok, $v) = $this->scalar($plain, $choice[0]);
+            if ($ok && !isset($typed[(string)$v])) {
+                $typed[(string)$v] = array($v, (string)$choice[1]);
+            }
+        }
+        $this->choices[$name] = array_values($typed);
+        if ($this->isAll($name)) {
+            return;
+        }
+        $pick = function ($value) use ($typed, $def) {
+            if (isset($def["type"]) && $def["type"] === "list") {
+                $kept = array();
+                foreach ((array)$value as $v) {
+                    if (!is_array($v) && isset($typed[(string)$v])) {
+                        $kept[] = $typed[(string)$v][0];
+                    }
+                }
+                return $kept ? $kept : null;
+            }
+            return $value !== null && !is_array($value) && isset($typed[(string)$value]) ? $typed[(string)$value][0] : null;
+        };
+        $value = $pick($this->values[$name]);
+        if ($value === null && isset($def["default"]) && $def["default"] !== "all") {
+            $value = $pick($def["default"]);
+        }
+        if ($value === null && !empty($def["allowAll"])) {
+            $this->all[$name] = true;
+            $this->values[$name] = $this->emptyValue($def);
+            return;
+        }
+        if ($value === null) {
+            $first = reset($typed);
+            $value = isset($def["type"]) && $def["type"] === "list" ? array() : ($first ? $first[0] : $this->emptyValue($def));
+        }
+        $this->values[$name] = $value;
+    }
+
+    /**
+     * The choices of a param, for its control: list of array(value, label); null when it has none
+     *
+     * @param string $name The param
+     *
+     * @return array|null
+     */
+    public function choices($name)
+    {
+        if (isset($this->choices[$name])) {
+            return $this->choices[$name];
+        }
+        $def = $this->defs[$name];
+        if (!isset($def["options"]) || !is_array($def["options"]) || isset($def["options"]["data"])) {
+            return null;
+        }
+        $choices = array();
+        foreach ($def["options"] as $option) {
+            $choices[] = is_array($option)
+                ? array($option["value"], isset($option["label"]) ? (string)$option["label"] : (string)$option["value"])
+                : array($option, (string)$option);
+        }
+        return $choices;
+    }
+
+    /**
+     * The declarations, name => definition
+     */
+    public function defs()
+    {
+        return $this->defs;
+    }
+
+    /**
      * Typed values, name => value
      */
     public function values()
@@ -290,13 +388,11 @@ class Params
             return "All";
         }
         $value = isset($this->values[$name]) ? $this->values[$name] : null;
-        $def = $this->defs[$name];
-        $label = function ($v) use ($def) {
-            if (isset($def["options"]) && is_array($def["options"]) && !isset($def["options"]["data"])) {
-                foreach ($def["options"] as $option) {
-                    if (is_array($option) && isset($option["value"]) && (string)$option["value"] === (string)$v) {
-                        return isset($option["label"]) ? (string)$option["label"] : (string)$v;
-                    }
+        $choices = $this->choices($name);
+        $label = function ($v) use ($choices) {
+            foreach ((array)$choices as $choice) {
+                if ((string)$choice[0] === (string)$v) {
+                    return $choice[1];
                 }
             }
             return is_bool($v) ? ($v ? "Yes" : "No") : (string)$v;

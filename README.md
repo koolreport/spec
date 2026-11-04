@@ -18,6 +18,9 @@ $report->run()->render();
 ```
 
 - Format reference: [docs/SPEC.md](docs/SPEC.md). JSON Schema: [schema/report-spec.schema.json](schema/report-spec.schema.json).
+- Params are the report's inputs: declare them and the input form, its controls (date ranges, choices from your
+  data, dependent lists) and the binding into queries come with them. Values live in the URL, so a link
+  reopens the same view. Relative dates (`last 12 months`, `year to date`) keep defaults current.
 - Strict mode (`"strict" => true`) for specs from untrusted authors: registered datasets only, no SQL, no JavaScript.
 - Works with the free core widgets; Pro widgets (chartjs, apexcharts, echarts, datagrid, pivot, ...) when installed.
 - Tests: `php tests/run.php path/to/vendor/autoload.php`.

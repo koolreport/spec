@@ -103,7 +103,7 @@ class Validator
             $this->error("", "the spec must be a JSON object with \"data\" and \"layout\"");
             return;
         }
-        $known = array('$schema', "version", "title", "params", "data", "layout");
+        $known = array('$schema', "version", "title", "about", "params", "data", "layout");
         foreach (array_keys($spec) as $key) {
             if (!in_array($key, $known, true)) {
                 $this->error($key, "unknown key; allowed: " . implode(", ", $known));
@@ -114,6 +114,9 @@ class Validator
         }
         if (isset($spec["title"]) && !is_string($spec["title"])) {
             $this->error("title", "must be a string");
+        }
+        if (isset($spec["about"])) {
+            $this->checkAbout($spec["about"]);
         }
         $params = isset($spec["params"]) ? $spec["params"] : array();
         if (!is_array($params) || ($params && !$this->isObject($params))) {
@@ -130,13 +133,60 @@ class Validator
             $this->checkStore("data.$store", $store, $def, $data);
         }
         $this->checkJoinCycles($data);
+        $this->checkChoiceDependencies($data);
         $layout = isset($spec["layout"]) ? $spec["layout"] : null;
         if (!$this->isList($layout) || !$layout) {
             $this->error("layout", "required: a list of widgets, headings and texts");
             $layout = array();
         }
+        $inForm = array();
         foreach ($layout as $i => $node) {
-            $this->checkNode("layout[$i]", $node, array_keys($data));
+            if (is_array($node) && array_key_exists("form", $node)) {
+                $this->checkForm("layout[$i]", $node, $inForm);
+            } else {
+                $this->checkNode("layout[$i]", $node, array_keys($data));
+            }
+        }
+    }
+
+    /**
+     * "about": what the report is for, what its terms mean and what it assumes
+     */
+    protected function checkAbout($about)
+    {
+        $shape = "an object: {\"purpose\": text, \"definitions\": {term: meaning}, \"assumptions\": [text, ...]}";
+        if (!$this->isObject($about)) {
+            $this->error("about", "must be $shape");
+            return;
+        }
+        foreach ($about as $key => $value) {
+            if ($key === "purpose") {
+                if (!is_string($value)) {
+                    $this->error("about.purpose", "must be a text");
+                }
+            } elseif ($key === "definitions") {
+                if (!$this->isObject($value)) {
+                    $this->error("about.definitions", "must be an object of term => meaning");
+                } else {
+                    foreach ($value as $term => $meaning) {
+                        if (!is_string($meaning)) {
+                            $this->error("about.definitions.$term", "must be a text");
+                        }
+                    }
+                }
+            } elseif ($key === "assumptions") {
+                if (!$this->isList($value)) {
+                    $this->error("about.assumptions", "must be a list of texts");
+                } else {
+                    foreach ($value as $i => $text) {
+                        if (!is_string($text)) {
+                            $this->error("about.assumptions[$i]", "must be a text");
+                        }
+                    }
+                }
+            } else {
+                $this->error("about.$key", "unknown key; allowed: purpose, definitions, assumptions");
+            }
         }
     }
 
@@ -169,8 +219,13 @@ class Validator
             if (isset($def["allowAll"]) && !is_bool($def["allowAll"])) {
                 $this->error("$path.allowAll", "must be true or false");
             }
-            if (isset($def["control"]) && !is_string($def["control"])) {
-                $this->error("$path.control", "must be the name of a control");
+            if (isset($def["control"])) {
+                $allowed = Form::$controls[$type];
+                if (!in_array($def["control"], $allowed, true)) {
+                    $this->error("$path.control", "for a $type param: " . implode(", ", $allowed));
+                } elseif (in_array($def["control"], array("select", "radio", "checkboxes"), true) && !isset($def["options"])) {
+                    $this->error("$path.control", "\"{$def["control"]}\" needs \"options\"");
+                }
             }
             $dataOptions = false;
             if (isset($def["options"])) {
@@ -236,7 +291,7 @@ class Validator
             if (array_key_exists("default", $def)) {
                 $this->checkDefault($path, $def);
             } elseif (in_array($type, array("number", "integer", "boolean", "date", "dateRange"), true) && empty($def["allowAll"])) {
-                $this->warning("$path.default", "a $type param should have a default, so the report shows something before anyone picks a value, e.g. " . $this->defaultExample($type));
+                $this->warning("$path.default", "give this $type param a default, so the report shows something before anyone picks a value, e.g. " . $this->defaultExample($type));
             }
         }
         $this->checkDependsOnCycles($params);
@@ -469,7 +524,39 @@ class Validator
             }
             if (!in_array("all", $parts, true) && strpos($sql, "''") === false) {
                 $key = $uses[0][0];
-                $this->warning("$path.params.$key", "\"$name\" allows All, which binds an empty value; write the condition so All matches everything, e.g. (:all_$name = 1 OR column IN (:$name)) with \":all_$name\": \"@$name.all\", or (:$name = '' OR column = :$name)");
+                $isList = isset($this->paramDefs[$name]["type"]) && $this->paramDefs[$name]["type"] === "list";
+                $this->warning("$path.params.$key", "\"$name\" allows All, which binds an empty value, so a plain condition matches nothing; write it so All matches everything: "
+                    . ($isList
+                        ? "(:all_$name = 1 OR column IN (:$name)) with \":all_$name\": \"@$name.all\""
+                        : "(:$name = '' OR column = :$name)"));
+            }
+        }
+    }
+
+    /**
+     * A param whose choices come from a store that reads other params should depend on them, so
+     * that changing those re-lists the choices
+     */
+    protected function checkChoiceDependencies($data)
+    {
+        foreach ($this->paramDefs as $name => $def) {
+            if (!isset($def["options"]["data"]) || !is_string($def["options"]["data"]) || !isset($data[$def["options"]["data"]])) {
+                continue;
+            }
+            $used = array();
+            $collect = function ($value) use (&$collect, &$used) {
+                if (is_array($value)) {
+                    array_map($collect, $value);
+                } elseif (($ref = Params::reference($value)) !== null) {
+                    $used[$ref[0]] = true;
+                }
+            };
+            $collect($data[$def["options"]["data"]]);
+            $parents = isset($def["dependsOn"]) && is_array($def["dependsOn"]) ? $def["dependsOn"] : array();
+            foreach (array_keys($used) as $other) {
+                if ($other !== $name && !in_array($other, $parents, true)) {
+                    $this->warning("params.$name.dependsOn", "the choices of \"$name\" come from \"{$def["options"]["data"]}\", which uses \"$other\"; add \"$other\" to dependsOn so they follow it");
+                }
             }
         }
     }
@@ -679,10 +766,35 @@ class Validator
         }
     }
 
+    protected function checkForm($path, $node, &$inForm)
+    {
+        foreach (array_keys($node) as $key) {
+            if (!in_array($key, array("form", "submit"), true)) {
+                $this->error("$path.$key", "a form node takes \"form\" (a list of param names) and an optional \"submit\" (the button text)");
+            }
+        }
+        if (isset($node["submit"]) && !is_string($node["submit"])) {
+            $this->error("$path.submit", "must be the button text");
+        }
+        if (!$this->isList($node["form"])) {
+            $this->error("$path.form", "must be a list of param names; [] hides the automatic form");
+            return;
+        }
+        foreach ($node["form"] as $j => $name) {
+            if (!is_string($name) || !isset($this->paramDefs[$name])) {
+                $this->error("$path.form[$j]", "must name a param declared in \"params\"");
+            } elseif (isset($inForm[$name])) {
+                $this->error("$path.form[$j]", "\"$name\" is already in the form at {$inForm[$name]}; a param goes in one form");
+            } else {
+                $inForm[$name] = $path;
+            }
+        }
+    }
+
     protected function checkNode($path, $node, $stores)
     {
         if (!$this->isObject($node)) {
-            $this->error($path, "must be an object: {\"widget\": ..., \"data\": ...}, {\"heading\": ...} or {\"text\": ...}");
+            $this->error($path, "must be an object: {\"widget\": ..., \"data\": ...}, {\"heading\": ...}, {\"text\": ...} or {\"form\": [...]}");
             return;
         }
         if (isset($node["heading"]) || isset($node["text"])) {

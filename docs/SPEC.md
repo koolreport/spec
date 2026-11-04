@@ -39,13 +39,18 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
 $report->run()->render();
 ```
 
+Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined in PHP), `"today" => "2005-05-31"`
+(pins today for relative dates, e.g. for sample data), `"timezone"`, `"weekStart" => "sunday"` (default monday),
+`"query"` (the URL values the input form keeps; default `$_GET`).
+
 ## Top level
 
 | key | required | what |
 |---|---|---|
 | `version` | no | `0` |
-| `title` | no | shown as the page heading |
-| `params` | no | name => `{"type": "string"\|"number"\|"integer"\|"boolean"\|"date"\|"list", "default": ...}`. Values come from PHP (e.g. the URL); undeclared values are ignored |
+| `title` | no | shown as the page heading; `{param}` is replaced by the param's value |
+| `about` | no | `{"purpose": ..., "definitions": {"term": "meaning"}, "assumptions": [...]}`, shown folded under the title |
+| `params` | no | the report's inputs (below) |
 | `data` | yes | data store name => definition (below) |
 | `layout` | yes | list of nodes, rendered in order (below) |
 
@@ -61,7 +66,7 @@ Each store is exactly one of:
 | inline rows | `{"rows": [{"region": "North", "sales": 120500}, {"region": "South", "sales": 98750}]}` |
 | a join of two other stores | `{"join": {"left": "targets", "right": "actuals", "on": {"productLine": "productLine"}, "type": "inner"}}` (`type`: `inner` or `left`) |
 
-- Put values into SQL only through `params`: `":name"` => a literal, or `"@param"` for a declared param.
+- Put values into SQL only through `params`: `":name"` => a literal, or a param reference (see Params).
   Lists work with `IN (:name)`. Never write values inside the SQL string.
 - Any store can add `"steps"`: a list applied in order. Each step is an object with one key.
 
@@ -72,7 +77,7 @@ Each store is exactly one of:
 | `filter` | `[["qty", ">", 0], ["line", "in", ["Ships", "Trains"]]]`; operators `= != > >= < <= contain notContain startWith notStartWith endWith notEndWith between notBetween in notIn` |
 | `group` | `{"by": "country" or ["country", "city"], "sum": ["amount"], "count": ["id"], "avg": [...], "min": [...], "max": [...]}`; aggregated columns keep their names |
 | `sort` | `{"amount": "desc", "name": "asc"}` |
-| `limit` | `10`, or `[10, 20]` for 10 rows after skipping 20 |
+| `limit` | `10`, `[10, 20]` for 10 rows after skipping 20, or `"@top"` (an integer param) |
 | `calculate` | `{"margin": "MSRP - buyPrice", "label": "first & ' ' & last"}`: expressions (below) |
 | `meta` | `{"amount": {"type": "number", "prefix": "$", "decimals": 2}}`: column settings |
 | `rename` | `{"customerName": "Customer"}` |
@@ -85,12 +90,80 @@ Each store is exactly one of:
 | `pivot` | `{"rows": ["year"], "columns": ["productLine"], "aggregates": {"sum": ["sales"]}}` (koolreport/pivot) |
 | `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}` (koolreport/cube) |
 
+## Params
+
+The report's inputs. Each one has a value on every run: what the URL or PHP gives, if valid, else its default.
+A param with a `label` gets a control in the input form, so people can change it.
+
+```json
+"params": {
+  "period":  {"type": "dateRange", "label": "Period", "default": "last 12 months"},
+  "status":  {"type": "list", "label": "Status", "options": ["Shipped", "On Hold", "Cancelled"], "allowAll": true, "default": ["Shipped"]},
+  "country": {"type": "string", "label": "Country", "options": {"data": "countries", "value": "country"}, "allowAll": true, "default": "all"},
+  "city":    {"type": "list", "label": "City", "options": {"data": "cities", "value": "city"}, "dependsOn": ["country"], "allowAll": true, "default": "all"},
+  "top":     {"type": "integer", "label": "Show", "options": [5, 10, 20], "default": 10},
+  "minimum": {"type": "number", "label": "Minimum amount", "default": 0, "min": 0}
+}
+```
+
+| key | what |
+|---|---|
+| `type` | `string` `number` `integer` `boolean` `date` (`"YYYY-MM-DD"`) `dateRange` (start and end dates) `list` (several values) |
+| `label` | shown on its control; params without a label are not in the form (set from the URL or PHP only) |
+| `default` | a value of the type; a relative date for `date`/`dateRange`; `"all"` with `allowAll`. Give every param a default, so the report shows something before anyone chooses |
+| `options` | the allowed values: `[5, 10, 20]`, `[{"value": "S", "label": "Small"}]`, or from a data store: `{"data": "countries", "value": "country", "label": "countryName"}` |
+| `allowAll` | adds "All": the param then means "no restriction" (see below) |
+| `dependsOn` | params the `options` store reads, e.g. a city list that follows the country. Changing them reloads the choices; a value no longer among them goes back to the default |
+| `min`, `max` | for numbers, and for dates (relative dates work) |
+| `control` | instead of the automatic one: `text` `number` `select` `radio` `checkboxes` (`select`/`radio`/`checkboxes` need `options`) |
+
+**Relative dates.** Days: `today` `yesterday` `tomorrow` `3 days ago` `in 2 weeks` `start of current month`
+`end of last quarter`. Ranges: `current|last|next day|week|month|quarter|year` (whole periods, e.g. `last month`),
+`last N days|weeks|months|quarters|years` (rolling, ending today), `year|quarter|month|week to date`,
+`"2024-01-01..2024-03-31"` or `["2024-01-01", "2024-03-31"]`. They work in the URL too: `?period=last+month`.
+
+**Using params.**
+- In SQL, through `params` only: `"@status"`, `"@period.start"` and `"@period.end"` for a date range (the end
+  runs to 23:59:59, so `BETWEEN :start AND :end` includes the whole last day).
+- In steps: `{"filter": [["amount", ">=", "@minimum"], ["orderDate", "between", "@period"]]}` (a range
+  includes both ends), `{"limit": "@top"}`.
+- In expressions: `param('minimum')`, `param('period.start')`.
+- In the title, headings and texts: `{"heading": "Orders {period}, {status}"}`.
+
+**"All" and empty values.** A `filter` condition whose param is All or empty is left out. In SQL, write the
+condition so All works:
+- a single value binds `''` for All: `(:country = '' OR country = :country)`;
+- a list: `"@status.all"` is 1 for All, so `(:all_status = 1 OR status IN (:status))` with
+  `":status": "@status", ":all_status": "@status.all"`.
+  Name the flag `:all_status`, not `:status_all`: a bound name must not start with the name of a list param.
+
+**Request values** are checked against the type, `options` and `min`/`max`. An invalid value is replaced by the
+default, and the page says so. Values reach SQL only as bound values, never as SQL text.
+
+## Input form
+
+Every param with a `label` gets a control, in one form at the top of the report:
+
+| param | control |
+|---|---|
+| `dateRange` | two date fields; KoolReport Pro's DateRangePicker (with preset ranges) when installed |
+| `date` | a date field |
+| with up to 5 `options` | radio buttons (`list`: checkboxes) |
+| with more `options`, or `options` from data | a dropdown (`list`: multiple choice); Pro's Select2 (with search) when installed |
+| `string`, `number`, `integer` | a text or number field |
+| `boolean` | a checkbox |
+
+The form submits with GET, so the chosen values are in the URL: a link reopens the report with the same choices,
+and other values in the URL (such as which report to show) are kept. To place the form, or show some params
+only, put `{"form": ["period", "status"], "submit": "Show"}` in the layout; `{"form": []}` hides it.
+
 ## Layout
 
 | node | example |
 |---|---|
-| heading | `{"heading": "Sales"}` |
+| heading | `{"heading": "Sales {period}"}` |
 | text | `{"text": "Figures in USD."}` |
+| form | `{"form": ["period", "status"], "submit": "Show"}` |
 | widget | `{"widget": "google.PieChart", "data": "sales", "title": "...", "columns": {...}, "options": {...}}` |
 
 Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName` with the prefixes
@@ -112,6 +185,7 @@ Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName`
 Used by `calculate` and column `format`. Columns by name (`price`), or any name in brackets (`[unit price]`).
 
 - `+ - * / %`, text join `&`, comparisons `== != < <= > >=`, `and or not`, `cond ? a : b`
+- `param('name')` reads a report param (`param('period.start')` for a range).
 - Functions: `round(x, decimals)` `floor` `ceil` `abs` `min(...)` `max(...)` `if(cond, a, b)` `coalesce(a, b, ...)`
   `concat(...)` `upper` `lower` `trim` `length` `substr(s, start, length)` `year(date)` `month(date)` `day(date)`
   `date(date, "d/m/Y")` `number(x, decimals)` (thousands separators)
@@ -121,9 +195,27 @@ Used by `calculate` and column `format`. Columns by name (`price`), or any name 
 
 `"strict" => true` in the PHP options, for specs written by end users or generated from their questions:
 only `dataset`, `rows` and `join` stores (no data sources or SQL), and no JavaScript anywhere (no
-`clientEvents`, no `function`/`=>` strings in `options`).
+`clientEvents`, no `function`/`=>` strings in `options`). Params are allowed: they are the safe way to let
+people vary a report.
+
+## About this report
+
+`"about"` tells readers what the report is for, what its terms mean and what it assumes. It is shown folded
+under the title. Use it to write down the choices made when the request was not exact:
+
+```json
+"about": {
+  "purpose": "Monthly order intake for the operations team",
+  "definitions": {"Revenue": "quantity × unit price, cancelled orders excluded"},
+  "assumptions": ["Months are by order date, not ship date"]
+}
+```
 
 ## Errors
 
 An invalid spec raises `\koolreport\spec\SpecException` listing every problem with its path, e.g.
 `data.sales.steps[1].group: needs at least one aggregate, e.g. "sum": ["amount"]`.
+
+`\koolreport\spec\Validator::check($spec, $options)` returns `errors` and also `warnings`: things that run
+but are probably not meant, e.g. an `allowAll` param bound in SQL without handling All (All would match
+nothing), a param without a default, or an options store that reads a param missing from `dependsOn`.

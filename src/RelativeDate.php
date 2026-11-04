@@ -4,7 +4,7 @@
  *
  * Days (for "date" params, or a one-day range)
  *   today, yesterday, tomorrow, N days|weeks|months|years ago, in N days|weeks|months|years,
- *   start of|end of current|last|next week|month|quarter|year, YYYY-MM-DD
+ *   start of|end of current|last|next week|month|quarter|year, YYYY-MM-DD (a time after it is ignored)
  * Ranges (for "dateRange" params)
  *   current|this|last|previous|next day|week|month|quarter|year     whole calendar periods
  *   last|next N days|weeks|months|quarters|years                    rolling, today included
@@ -57,6 +57,10 @@ class RelativeDate
         $s = strtolower(trim(preg_replace('/\s+/', " ", $value)));
         if (static::isDate($s)) {
             return $s;
+        }
+        // a date with a time, as date pickers send it: the day
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})[ t]\d{2}:\d{2}(:\d{2})?$/', $s, $m) && static::isDate($m[1])) {
+            return $m[1];
         }
         $offsets = array("today" => 0, "yesterday" => -1, "tomorrow" => 1);
         if (isset($offsets[$s])) {

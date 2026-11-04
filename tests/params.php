@@ -118,6 +118,9 @@ check("invalid: each falls back to its default", $v["period"]["start"] === "2023
     && $v["top"] === 10 && $v["minimum"] === 0 && $v["grade"] === "A" && $v["draft"] === false && $p->isAll("country"), json_encode($v));
 check("invalid: one notice per param", count($p->notices()) === count($bad), json_encode($p->notices()));
 check("invalid: notice names the label", strpos(implode(" ", $p->notices()), "\"Period\"") !== false);
+$p = new Params($defs, array("status" => array(""), "lines" => array("")), $opts);
+check("list: cleared, with a default, falls back to it with a notice", $p->values()["status"] === array("Shipped") && isset($p->notices()["status"]));
+check("list: cleared, with allowAll, is All", $p->isAll("lines") && !isset($p->notices()["lines"]));
 check("invalid: SQL text is just a string", (new Params($defs, array("note" => "x' OR 1=1 --"), $opts))->get("note") === "x' OR 1=1 --");
 
 // References, for SQL and for display.
@@ -206,5 +209,5 @@ check("warns: allowAll bound without handling All", $result["errors"] === array(
     && strpos($result["warnings"][0]["path"], "data.cities.params.:country") === 0, json_encode($result));
 $noDefault = mutate($spec, "params.top", array("type" => "integer"));
 $result = Validator::check($noDefault, $o);
-check("warns: no default (v0 specs stay valid)", $result["errors"] === array() && hasError(array($result["warnings"][0]["path"] . ": " . $result["warnings"][0]["message"]), "params.top.default", "should have a default"), json_encode($result));
+check("warns: no default (v0 specs stay valid)", $result["errors"] === array() && hasError(array($result["warnings"][0]["path"] . ": " . $result["warnings"][0]["message"]), "params.top.default", "give this integer param a default"), json_encode($result));
 check("strict: params are allowed", !hasError(errorsFor($spec, $o + array("strict" => true)), "params", ""));

@@ -1,0 +1,145 @@
+{
+  "version": 0,
+  "title": "Orders {period}",
+  "about": {
+    "purpose": "Orders in a period, filtered by status and customer location",
+    "definitions": {
+      "amount": "sum of quantityOrdered × priceEach over the order's lines"
+    },
+    "assumptions": [
+      "Periods are by order date"
+    ]
+  },
+  "params": {
+    "period": {
+      "type": "dateRange",
+      "label": "Order date",
+      "default": "year to date"
+    },
+    "status": {
+      "type": "list",
+      "label": "Status",
+      "options": {
+        "data": "statuses",
+        "value": "status"
+      },
+      "allowAll": true,
+      "default": "all"
+    },
+    "country": {
+      "type": "string",
+      "label": "Country",
+      "options": {
+        "data": "countries",
+        "value": "country"
+      },
+      "allowAll": true,
+      "default": "all"
+    },
+    "city": {
+      "type": "list",
+      "label": "City",
+      "options": {
+        "data": "cities",
+        "value": "city"
+      },
+      "dependsOn": [
+        "country"
+      ],
+      "allowAll": true,
+      "default": "all"
+    },
+    "top": {
+      "type": "integer",
+      "label": "Show",
+      "options": [
+        5,
+        10,
+        20,
+        50
+      ],
+      "default": 10
+    },
+    "minimum": {
+      "type": "number",
+      "label": "Minimum amount",
+      "default": 0,
+      "min": 0
+    }
+  },
+  "data": {
+    "statuses": {
+      "source": "automaker",
+      "query": "SELECT DISTINCT status FROM orders ORDER BY status"
+    },
+    "countries": {
+      "source": "automaker",
+      "query": "SELECT DISTINCT country FROM customers ORDER BY country"
+    },
+    "cities": {
+      "source": "automaker",
+      "query": "SELECT DISTINCT city FROM customers WHERE (:country = '' OR country = :country) ORDER BY city",
+      "params": {
+        ":country": "@country"
+      }
+    },
+    "orders": {
+      "source": "automaker",
+      "query": "SELECT o.orderNumber, o.orderDate, o.status, c.customerName, c.city, c.country, SUM(d.quantityOrdered * d.priceEach) AS amount FROM orders o JOIN customers c ON c.customerNumber = o.customerNumber JOIN orderdetails d ON d.orderNumber = o.orderNumber WHERE o.orderDate BETWEEN :start AND :end AND (:all_status = 1 OR o.status IN (:status)) AND (:country = '' OR c.country = :country) AND (:all_city = 1 OR c.city IN (:city)) GROUP BY o.orderNumber, o.orderDate, o.status, c.customerName, c.city, c.country",
+      "params": {
+        ":start": "@period.start",
+        ":end": "@period.end",
+        ":status": "@status",
+        ":all_status": "@status.all",
+        ":country": "@country",
+        ":city": "@city",
+        ":all_city": "@city.all"
+      },
+      "steps": [
+        {
+          "filter": [
+            [
+              "amount",
+              ">=",
+              "@minimum"
+            ]
+          ]
+        },
+        {
+          "sort": {
+            "amount": "desc"
+          }
+        },
+        {
+          "limit": "@top"
+        }
+      ]
+    }
+  },
+  "layout": [
+    {
+      "text": "Top {top} orders, status {status}, {country} / {city}"
+    },
+    {
+      "widget": "Table",
+      "data": "orders",
+      "columns": {
+        "orderNumber": {
+          "label": "Order"
+        },
+        "orderDate": {},
+        "status": {},
+        "customerName": {
+          "label": "Customer"
+        },
+        "city": {},
+        "country": {},
+        "amount": {
+          "type": "number",
+          "prefix": "$",
+          "decimals": 2
+        }
+      }
+    }
+  ]
+}

@@ -13,6 +13,7 @@
  *       "today" => null,                // optional fixed "today" for relative dates, e.g. "2005-05-31"
  *       "timezone" => null,             // optional, default date_default_timezone_get()
  *       "weekStart" => "monday",        // or "sunday"
+ *       "query" => $_GET,               // the URL query the input form keeps (default $_GET)
  *   ));
  *   $report->run()->render();
  *
@@ -48,13 +49,19 @@ class SpecReport extends \koolreport\KoolReport
     {
         $this->spec = static::load($spec);
         $this->specOptions = $options;
-        Validator::assertValid($this->spec, $options);
         $this->viewDir = __DIR__;
-        $this->specParams = new Params(
-            Utility::get($this->spec, "params", array()),
-            Utility::get($options, "params", array()),
-            $options
-        );
+        if (isset($options["__params"])) {
+            // a run of the stores that list a param's choices (see resolveChoices)
+            $this->specParams = $options["__params"];
+        } else {
+            Validator::assertValid($this->spec, $options);
+            $this->specParams = new Params(
+                Utility::get($this->spec, "params", array()),
+                Utility::get($options, "params", array()),
+                $options
+            );
+            $this->resolveChoices();
+        }
         parent::__construct($this->specParams->values());
     }
 
@@ -93,6 +100,48 @@ class SpecReport extends \koolreport\KoolReport
     public function getSpec()
     {
         return $this->spec;
+    }
+
+    /**
+     * Params with options from data ({"data": store, "value": column}): run each options store
+     * first, parents before the params that depend on them, and keep each value within its
+     * choices. A cascading child then always matches its parent's current value.
+     */
+    protected function resolveChoices()
+    {
+        $defs = Utility::get($this->spec, "params", array());
+        $order = array();
+        $visit = function ($name) use (&$visit, &$order, $defs) {
+            if (in_array($name, $order, true)) {
+                return;
+            }
+            foreach (Utility::get($defs[$name], "dependsOn", array()) as $parent) {
+                $visit($parent);
+            }
+            $order[] = $name;
+        };
+        foreach (array_keys($defs) as $name) {
+            $visit($name);
+        }
+        foreach ($order as $name) {
+            $options = Utility::get($defs[$name], "options");
+            if (!is_array($options) || !isset($options["data"])) {
+                continue;
+            }
+            $sub = new SpecReport($this->spec, array_merge($this->specOptions, array(
+                "__params" => $this->specParams,
+                "__only" => array($options["data"]),
+            )));
+            $sub->run();
+            $choices = array();
+            foreach ($sub->dataStore($options["data"])->data() as $row) {
+                $value = Utility::get($row, $options["value"]);
+                if ($value !== null) {
+                    $choices[] = array($value, isset($options["label"]) ? Utility::get($row, $options["label"], $value) : $value);
+                }
+            }
+            $this->specParams->restrict($name, $choices);
+        }
     }
 
     /**
@@ -154,7 +203,7 @@ class SpecReport extends \koolreport\KoolReport
             }
             return $nodes[$store] = $node;
         };
-        foreach (array_keys($data) as $store) {
+        foreach (Utility::get($this->specOptions, "__only", array_keys($data)) as $store) {
             $build($store)->pipe($this->dataStore($store));
         }
     }
@@ -262,6 +311,30 @@ class SpecReport extends \koolreport\KoolReport
             $return = $view;
         }
         return parent::render("SpecReport", $return);
+    }
+
+    /**
+     * The HTML of an input form
+     *
+     * @param array|null $names  The params to show; null: every param with a label
+     * @param string     $submit The button text
+     *
+     * @return string
+     */
+    public function formHtml($names = null, $submit = "Apply")
+    {
+        if ($names === null) {
+            $names = array();
+            foreach ($this->specParams->defs() as $name => $def) {
+                if (isset($def["label"])) {
+                    $names[] = $name;
+                }
+            }
+        }
+        if (!$names) {
+            return "";
+        }
+        return Form::render($this, $names, $submit, Utility::get($this->specOptions, "query", $_GET));
     }
 
     /**

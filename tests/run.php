@@ -1,6 +1,6 @@
 <?php
 /**
- * Tests for koolreport/spec that need no database: expressions, params and validation.
+ * Tests for koolreport/spec that need no database: expressions, params, the input form and validation.
  *
  *   php tests/run.php [path/to/vendor/autoload.php]
  *
@@ -129,6 +129,9 @@ try {
 
 // Params: relative dates, request values, references.
 require __DIR__ . "/params.php";
+
+// The input form and options from data.
+require __DIR__ . "/form.php";
 
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

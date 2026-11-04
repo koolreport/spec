@@ -19,8 +19,34 @@
     "title": {
       "type": "string"
     },
+    "about": {
+      "type": "object",
+      "description": "Shown folded under the title: what the report is for, what its terms mean, what it assumes",
+      "properties": {
+        "purpose": {
+          "type": "string"
+        },
+        "definitions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "params": {
       "type": "object",
+      "description": "Report inputs. A param with a label is shown in the input form. Values come from the URL (GET) or PHP; undeclared values are ignored, invalid ones fall back to the default with a notice",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
       "additionalProperties": {
         "type": "object",
         "properties": {
@@ -31,10 +57,119 @@
               "integer",
               "boolean",
               "date",
+              "dateRange",
               "list"
             ]
           },
-          "default": {}
+          "label": {
+            "type": "string"
+          },
+          "default": {
+            "description": "A value of the type; for date/dateRange also a relative date (\"last 12 months\", \"current quarter\", \"year to date\"); \"all\" with allowAll"
+          },
+          "options": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": [
+                        "string",
+                        "number",
+                        "integer",
+                        "boolean"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "value"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "number",
+                            "integer",
+                            "boolean"
+                          ]
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "data",
+                  "value"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "allowAll": {
+            "type": "boolean"
+          },
+          "dependsOn": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "min": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "description": "YYYY-MM-DD or a relative date: today, yesterday, \"3 days ago\", \"start of current month\""
+              }
+            ]
+          },
+          "max": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "description": "YYYY-MM-DD or a relative date: today, yesterday, \"3 days ago\", \"start of current month\""
+              }
+            ]
+          },
+          "control": {
+            "enum": [
+              "text",
+              "number",
+              "select",
+              "radio",
+              "checkboxes",
+              "checkbox",
+              "date",
+              "dateRange"
+            ]
+          }
         },
         "additionalProperties": false
       }
@@ -73,7 +208,7 @@
     },
     "bindings": {
       "type": "object",
-      "description": "\":name\" => literal value, or \"@param\" for a declared param"
+      "description": "\":name\" => literal value, or a param reference: \"@param\", \"@range.start\" / \"@range.end\" for a dateRange, \"@param.all\" (1 or 0) for a param with allowAll"
     },
     "steps": {
       "type": "array",
@@ -87,7 +222,8 @@
             "items": {
               "type": "array",
               "minItems": 3
-            }
+            },
+            "description": "Conditions [column, operator, value]; the value may be \"@param\" (the condition is dropped when the param is All or empty); [column, \"between\", \"@range\"] for a dateRange"
           },
           "group": {
             "type": "object",
@@ -138,6 +274,11 @@
                 },
                 "minItems": 2,
                 "maxItems": 2
+              },
+              {
+                "type": "string",
+                "pattern": "^@[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "an integer param"
               }
             ]
           },
@@ -370,6 +511,25 @@
           ],
           "properties": {
             "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "form"
+          ],
+          "properties": {
+            "form": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The params of an input form placed here; [] hides the automatic form"
+            },
+            "submit": {
               "type": "string"
             }
           },
