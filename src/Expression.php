@@ -10,6 +10,7 @@
  *   functions: round(x[, decimals]) floor ceil abs min max if(cond, a, b) coalesce(a, b, ...)
  *              concat(a, b, ...) upper lower trim length substr(s, start[, length])
  *              year(date) month(date) day(date) date(date, format) number(x[, decimals])
+ *              param('name'): a report param ('period.start' / 'period.end' for a date range)
  *
  * @category  Spec
  * @package   KoolReport
@@ -28,7 +29,7 @@ class Expression
         "min" => array(1, 99), "max" => array(1, 99), "if" => array(3, 3), "coalesce" => array(1, 99),
         "concat" => array(1, 99), "upper" => array(1, 1), "lower" => array(1, 1), "trim" => array(1, 1),
         "length" => array(1, 1), "substr" => array(2, 3), "year" => array(1, 1), "month" => array(1, 1),
-        "day" => array(1, 1), "date" => array(2, 2), "number" => array(1, 2),
+        "day" => array(1, 1), "date" => array(2, 2), "number" => array(1, 2), "param" => array(1, 1),
     );
 
     protected $tokens;
@@ -38,14 +39,18 @@ class Expression
     /**
      * Parse an expression into a function of a row
      *
-     * @param string $source The expression
+     * @param string      $source The expression
+     * @param Params|null $params Values for param('name')
      *
      * @return \Closure function(array $row): mixed
      * @throws SpecException When the expression is not valid
      */
-    public static function compile($source)
+    public static function compile($source, $params = null)
     {
         $ast = static::parse($source);
+        if ($params !== null) {
+            $ast = static::bindParams($ast, $params);
+        }
         return function ($row) use ($ast) {
             return Expression::evaluate($ast, $row);
         };
@@ -97,6 +102,58 @@ class Expression
             }
         }
         return array_values(array_unique($names));
+    }
+
+    /**
+     * The report params an expression reads with param('name'), e.g. "period.start"
+     *
+     * @param array $ast A parsed expression
+     *
+     * @return array References without "@"
+     */
+    public static function params($ast)
+    {
+        if ($ast[0] === "param") {
+            return array($ast[1]);
+        }
+        $names = array();
+        foreach (array_slice($ast, 1) as $part) {
+            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
+                $names = array_merge($names, static::params($part));
+            } elseif (is_array($part)) {
+                foreach ($part as $arg) {
+                    if (is_array($arg)) {
+                        $names = array_merge($names, static::params($arg));
+                    }
+                }
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Replace param('name') with its value
+     *
+     * @param array  $ast    A parsed expression
+     * @param Params $params The report's params
+     *
+     * @return array
+     */
+    public static function bindParams($ast, $params)
+    {
+        if ($ast[0] === "param") {
+            return array("lit", $params->get($ast[1]));
+        }
+        foreach ($ast as $i => $part) {
+            if ($i > 0 && is_array($part) && isset($part[0]) && is_string($part[0])) {
+                $ast[$i] = static::bindParams($part, $params);
+            } elseif ($i > 0 && is_array($part)) {
+                foreach ($part as $j => $arg) {
+                    $ast[$i][$j] = static::bindParams($arg, $params);
+                }
+            }
+        }
+        return $ast;
     }
 
     protected function fail($message)
@@ -305,6 +362,12 @@ class Expression
                 list($min, $max) = static::$functions[$name];
                 if (count($args) < $min || count($args) > $max) {
                     $this->fail("$name() takes " . ($min === $max ? $min : "$min to $max") . " argument(s), " . count($args) . " given");
+                }
+                if ($name === "param") {
+                    if ($args[0][0] !== "lit" || !is_string($args[0][1]) || !preg_match('/^[A-Za-z_]\w*(\.(start|end))?$/', $args[0][1])) {
+                        $this->fail("param() takes a param name in quotes, e.g. param('minimum') or param('period.start')");
+                    }
+                    return array("param", $args[0][1]);
                 }
                 return array("call", $name, $args);
             }

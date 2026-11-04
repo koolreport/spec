@@ -16,7 +16,9 @@ namespace koolreport\spec;
 class Validator
 {
     protected $errors = array();
+    protected $warnings = array();
     protected $spec;
+    protected $paramDefs = array();
     protected $options;
     protected $classExists;
 
@@ -33,6 +35,21 @@ class Validator
      */
     public static function validate($spec, $options = array(), $classExists = null)
     {
+        $result = static::check($spec, $options, $classExists);
+        return $result["errors"];
+    }
+
+    /**
+     * Validate a spec, with warnings: things that run but are probably not what was meant
+     *
+     * @param array         $spec        The decoded spec
+     * @param array         $options     As for validate()
+     * @param callable|null $classExists As for validate()
+     *
+     * @return array array("errors" => list, "warnings" => list), each of array("path", "message")
+     */
+    public static function check($spec, $options = array(), $classExists = null)
+    {
         $v = new static();
         $v->spec = $spec;
         $v->options = $options;
@@ -40,7 +57,7 @@ class Validator
             return class_exists($class) && ($base === null || is_a($class, $base, true));
         };
         $v->run();
-        return $v->errors;
+        return array("errors" => $v->errors, "warnings" => $v->warnings);
     }
 
     /**
@@ -57,6 +74,11 @@ class Validator
     protected function error($path, $message)
     {
         $this->errors[] = array("path" => $path, "message" => $message);
+    }
+
+    protected function warning($path, $message)
+    {
+        $this->warnings[] = array("path" => $path, "message" => $message);
     }
 
     protected function isList($v)
@@ -98,21 +120,14 @@ class Validator
             $this->error("params", "must be an object: name => {\"type\": ..., \"default\": ...}");
             $params = array();
         }
-        foreach ($params as $name => $def) {
-            $types = array("string", "number", "integer", "boolean", "date", "list");
-            if (!$this->isObject($def) && $def !== array()) {
-                $this->error("params.$name", "must be an object such as {\"type\": \"integer\", \"default\": 2004}");
-            } elseif (isset($def["type"]) && !in_array($def["type"], $types, true)) {
-                $this->error("params.$name.type", "must be one of " . implode(", ", $types));
-            }
-        }
         $data = isset($spec["data"]) ? $spec["data"] : null;
         if (!$this->isObject($data)) {
             $this->error("data", "required: an object of data store name => definition");
             $data = array();
         }
+        $this->checkParams($params, $data);
         foreach ($data as $store => $def) {
-            $this->checkStore("data.$store", $store, $def, $data, array_keys($params));
+            $this->checkStore("data.$store", $store, $def, $data);
         }
         $this->checkJoinCycles($data);
         $layout = isset($spec["layout"]) ? $spec["layout"] : null;
@@ -125,7 +140,199 @@ class Validator
         }
     }
 
-    protected function checkStore($path, $name, $def, $data, $paramNames)
+    protected function checkParams($params, $data)
+    {
+        foreach ($params as $name => $def) {
+            $path = "params.$name";
+            if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) {
+                $this->error($path, "param names are letters, digits and _");
+                continue;
+            }
+            if (!$this->isObject($def) && $def !== array()) {
+                $this->error($path, "must be an object such as {\"type\": \"integer\", \"default\": 2004}");
+                continue;
+            }
+            $this->paramDefs[$name] = $def;
+            foreach (array_keys($def) as $key) {
+                if (!in_array($key, Params::$keys, true)) {
+                    $this->error("$path.$key", "unknown key; allowed: " . implode(", ", Params::$keys));
+                }
+            }
+            $type = isset($def["type"]) ? $def["type"] : "string";
+            if (!in_array($type, Params::$types, true)) {
+                $this->error("$path.type", "must be one of " . implode(", ", Params::$types));
+                continue;
+            }
+            if (isset($def["label"]) && !is_string($def["label"])) {
+                $this->error("$path.label", "must be a string");
+            }
+            if (isset($def["allowAll"]) && !is_bool($def["allowAll"])) {
+                $this->error("$path.allowAll", "must be true or false");
+            }
+            if (isset($def["control"]) && !is_string($def["control"])) {
+                $this->error("$path.control", "must be the name of a control");
+            }
+            $dataOptions = false;
+            if (isset($def["options"])) {
+                $o = $def["options"];
+                if (in_array($type, array("boolean", "date", "dateRange"), true)) {
+                    $this->error("$path.options", "a $type param does not take options");
+                } elseif ($this->isObject($o)) {
+                    $dataOptions = true;
+                    if (!isset($o["data"]) || !is_string($o["data"]) || !isset($data[$o["data"]])) {
+                        $this->error("$path.options.data", "must name a data store in \"data\" that lists the choices");
+                    }
+                    if (!isset($o["value"]) || !is_string($o["value"])) {
+                        $this->error("$path.options.value", "required: the column holding each choice's value");
+                    }
+                    if (isset($o["label"]) && !is_string($o["label"])) {
+                        $this->error("$path.options.label", "must be the column holding each choice's label");
+                    }
+                    foreach (array_keys($o) as $key) {
+                        if (!in_array($key, array("data", "value", "label"), true)) {
+                            $this->error("$path.options.$key", "unknown key; allowed: data, value, label");
+                        }
+                    }
+                } elseif (!$this->isList($o) || !$o) {
+                    $this->error("$path.options", "must be a list of choices, e.g. [5, 10, 20] or [{\"value\": \"S\", \"label\": \"Shipped\"}], or {\"data\": store, \"value\": column}");
+                } else {
+                    foreach ($o as $i => $option) {
+                        if (is_array($option) ? !isset($option["value"]) || !is_scalar($option["value"]) : !is_scalar($option)) {
+                            $this->error("$path.options[$i]", "must be a value, or {\"value\": ..., \"label\": ...}");
+                        }
+                    }
+                }
+            }
+            if (isset($def["dependsOn"])) {
+                if (!$dataOptions) {
+                    $this->error("$path.dependsOn", "only for options from a data store: {\"options\": {\"data\": ..., \"value\": ...}}");
+                } elseif (!$this->isList($def["dependsOn"]) || !$def["dependsOn"]) {
+                    $this->error("$path.dependsOn", "must be a list of param names");
+                } else {
+                    foreach ($def["dependsOn"] as $i => $parent) {
+                        if (!is_string($parent) || !isset($params[$parent]) || $parent === $name) {
+                            $this->error("$path.dependsOn[$i]", "must name another declared param");
+                        }
+                    }
+                }
+            }
+            foreach (array("min", "max") as $bound) {
+                if (!isset($def[$bound])) {
+                    continue;
+                }
+                if (in_array($type, array("number", "integer"), true)) {
+                    if (!is_int($def[$bound]) && !is_float($def[$bound])) {
+                        $this->error("$path.$bound", "must be a number");
+                    }
+                } elseif (in_array($type, array("date", "dateRange"), true)) {
+                    $today = RelativeDate::today();
+                    if (RelativeDate::day($def[$bound], $today) === null && RelativeDate::range($def[$bound], $today) === null) {
+                        $this->error("$path.$bound", "must be a date \"YYYY-MM-DD\" or a relative date such as \"5 years ago\"");
+                    }
+                } else {
+                    $this->error("$path.$bound", "only for number, integer, date and dateRange params");
+                }
+            }
+            if (array_key_exists("default", $def)) {
+                $this->checkDefault($path, $def);
+            } elseif (in_array($type, array("number", "integer", "boolean", "date", "dateRange"), true) && empty($def["allowAll"])) {
+                $this->warning("$path.default", "a $type param should have a default, so the report shows something before anyone picks a value, e.g. " . $this->defaultExample($type));
+            }
+        }
+        $this->checkDependsOnCycles($params);
+    }
+
+    protected function defaultExample($type)
+    {
+        $examples = array("number" => "0", "integer" => "10", "boolean" => "false", "date" => "\"today\"", "dateRange" => "\"last 12 months\"");
+        return $examples[$type];
+    }
+
+    protected function checkDefault($path, $def)
+    {
+        $type = isset($def["type"]) ? $def["type"] : "string";
+        $default = $def["default"];
+        if ($default === "all" && empty($def["allowAll"])) {
+            $this->error("$path.default", "\"all\" needs \"allowAll\": true");
+            return;
+        }
+        if ($default === null || (isset($def["options"]["data"]) && $default !== "all")) {
+            return; // options from data: checked when the report runs
+        }
+        $probe = new Params(array());
+        list($ok) = $probe->coerce($def, $default);
+        if (!$ok) {
+            $hints = array(
+                "date" => "a date \"YYYY-MM-DD\" or a relative date: today, yesterday, \"7 days ago\", \"start of current month\"",
+                "dateRange" => "a relative range such as \"last 12 months\", \"current quarter\", \"year to date\", or [\"YYYY-MM-DD\", \"YYYY-MM-DD\"]",
+                "list" => "a list of values" . (isset($def["options"]) ? " from \"options\"" : ""),
+            );
+            $this->error("$path.default", "not a valid $type value" . (isset($def["options"]) && $type !== "list" ? " among \"options\"" : "")
+                . (isset($def["min"]) || isset($def["max"]) ? " within min/max" : "")
+                . (isset($hints[$type]) ? "; use " . $hints[$type] : ""));
+        }
+    }
+
+    protected function checkDependsOnCycles($params)
+    {
+        $visit = function ($name, $seen) use (&$visit, $params) {
+            if (in_array($name, $seen, true)) {
+                return true;
+            }
+            $parents = isset($params[$name]["dependsOn"]) && is_array($params[$name]["dependsOn"]) ? $params[$name]["dependsOn"] : array();
+            foreach ($parents as $parent) {
+                if (is_string($parent) && isset($params[$parent]) && $visit($parent, array_merge($seen, array($name)))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        foreach (array_keys($params) as $name) {
+            if ($visit($name, array())) {
+                $this->error("params.$name.dependsOn", "params depend on each other in a cycle");
+                return;
+            }
+        }
+    }
+
+    /**
+     * Check a "@param" reference; returns the param's declaration, or null after reporting why not
+     *
+     * @param string $path    Where it is
+     * @param string $value   The reference
+     * @param string $context "sql", "filter", "limit" or "expression"
+     *
+     * @return array|null
+     */
+    protected function checkReference($path, $value, $context)
+    {
+        $ref = Params::reference($value);
+        if ($ref === null) {
+            $this->error($path, "a param reference is \"@name\", or \"@name.start\" / \"@name.end\" for a dateRange, \"@name.all\" for a param with allowAll");
+            return null;
+        }
+        list($name, $part) = $ref;
+        if (!isset($this->paramDefs[$name])) {
+            $this->error($path, "refers to the report param \"$name\", which is not declared in \"params\"");
+            return null;
+        }
+        $def = $this->paramDefs[$name];
+        $type = isset($def["type"]) ? $def["type"] : "string";
+        if (($part === "start" || $part === "end") && $type !== "dateRange") {
+            $this->error($path, ".$part is only for dateRange params; \"$name\" is $type");
+        } elseif ($part === "all" && empty($def["allowAll"])) {
+            $this->error($path, ".all is only for params with \"allowAll\": true");
+        } elseif ($part === null && $type === "dateRange" && $context === "sql") {
+            $this->error($path, "a dateRange binds as two values: \"@$name.start\" and \"@$name.end\" (the end is inclusive, to 23:59:59)");
+        } elseif ($part === null && $type === "dateRange" && $context === "expression") {
+            $this->error($path, "a dateRange is two dates: use param('$name.start') or param('$name.end')");
+        } elseif ($context === "limit" && ($part !== null || $type !== "integer")) {
+            $this->error($path, "limit takes an integer param");
+        }
+        return $def;
+    }
+
+    protected function checkStore($path, $name, $def, $data)
     {
         if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) {
             $this->error($path, "data store names are letters, digits and _");
@@ -174,11 +381,7 @@ class Validator
             } elseif (!$this->isObject($def["params"])) {
                 $this->error("$path.params", "must be an object: \":name\" => value or \"@param\"");
             } else {
-                foreach ($def["params"] as $key => $value) {
-                    if (is_string($value) && strpos($value, "@") === 0 && !in_array(substr($value, 1), $paramNames, true)) {
-                        $this->error("$path.params.$key", "refers to the report param \"" . substr($value, 1) . "\", which is not declared in \"params\"");
-                    }
-                }
+                $this->checkBindings($path, $def);
             }
         }
         if (isset($def["rows"])) {
@@ -217,6 +420,56 @@ class Validator
                 foreach ($def["steps"] as $i => $step) {
                     $this->checkStep("$path.steps[$i]", $step);
                 }
+            }
+        }
+    }
+
+    protected function checkBindings($path, $def)
+    {
+        $refs = array();
+        $lists = array();
+        foreach ($def["params"] as $key => $value) {
+            if (!is_string($value) || strpos($value, "@") !== 0) {
+                if (is_array($value)) {
+                    $lists[] = $key[0] === ":" ? $key : ":" . $key;
+                }
+                continue;
+            }
+            $param = $this->checkReference("$path.params.$key", $value, "sql");
+            $ref = Params::reference($value);
+            if ($param !== null) {
+                $refs[$ref[0]][] = array($key, $ref[1]);
+                if (isset($param["type"]) && $param["type"] === "list" && $ref[1] === null) {
+                    $lists[] = $key[0] === ":" ? $key : ":" . $key;
+                }
+            }
+        }
+        // KoolReport spreads a list param :x into :x_arr_1, :x_arr_2, ... by text replacement,
+        // which also rewrites any other name that starts with ":x" (such as ":x_all").
+        $names = array();
+        foreach (array_keys($def["params"]) as $key) {
+            $names[] = $key[0] === ":" ? $key : ":" . $key;
+        }
+        foreach ($lists as $list) {
+            foreach ($names as $other) {
+                if ($other !== $list && strpos($other, $list) === 0) {
+                    $this->error("$path.params.$other", "\"$other\" starts with the list param \"$list\", which KoolReport expands by text replacement; rename one, e.g. \":all_" . ltrim($list, ":") . "\"");
+                }
+            }
+        }
+        // An "All" choice binds "": the SQL must accept it, or All matches nothing.
+        $sql = isset($def["query"]) && is_string($def["query"]) ? $def["query"] : null;
+        foreach ($refs as $name => $uses) {
+            if (empty($this->paramDefs[$name]["allowAll"]) || $sql === null) {
+                continue;
+            }
+            $parts = array();
+            foreach ($uses as $use) {
+                $parts[] = $use[1];
+            }
+            if (!in_array("all", $parts, true) && strpos($sql, "''") === false) {
+                $key = $uses[0][0];
+                $this->warning("$path.params.$key", "\"$name\" allows All, which binds an empty value; write the condition so All matches everything, e.g. (:all_$name = 1 OR column IN (:$name)) with \":all_$name\": \"@$name.all\", or (:$name = '' OR column = :$name)");
             }
         }
     }
@@ -281,6 +534,18 @@ class Validator
             foreach ($p as $i => $cond) {
                 if (!$this->isList($cond) || count($cond) < 3 || !is_string($cond[0]) || !in_array($cond[1], Registry::$filterOperators, true)) {
                     $this->error("{$path}[$i]", "must be [column, operator, value]; operators: " . implode(" ", Registry::$filterOperators));
+                    continue;
+                }
+                foreach (array(2, 3) as $at) {
+                    if (isset($cond[$at]) && is_string($cond[$at]) && strpos($cond[$at], "@") === 0) {
+                        $param = $this->checkReference("{$path}[$i][$at]", $cond[$at], "filter");
+                        $ref = Params::reference($cond[$at]);
+                        if ($param !== null && $ref[1] === null && isset($param["type"]) && $param["type"] === "dateRange"
+                            && (!in_array($cond[1], array("between", "notBetween"), true) || count($cond) !== 3)
+                        ) {
+                            $this->error("{$path}[$i]", "a dateRange param filters as [column, \"between\", \"@$ref[0]\"] (both ends included)");
+                        }
+                    }
                 }
             }
             break;
@@ -310,8 +575,10 @@ class Validator
             }
             break;
         case "limit":
-            if (!(is_int($p) && $p > 0) && !($this->isList($p) && count($p) === 2 && is_int($p[0]) && is_int($p[1]))) {
-                $this->error($path, "must be a number of rows, or [rows, offset]");
+            if (is_string($p) && strpos($p, "@") === 0) {
+                $this->checkReference($path, $p, "limit");
+            } elseif (!(is_int($p) && $p > 0) && !($this->isList($p) && count($p) === 2 && is_int($p[0]) && is_int($p[1]))) {
+                $this->error($path, "must be a number of rows, [rows, offset], or \"@param\" (an integer param)");
             }
             break;
         case "calculate":
@@ -403,7 +670,10 @@ class Validator
             return;
         }
         try {
-            Expression::parse($expr);
+            $ast = Expression::parse($expr);
+            foreach (Expression::params($ast) as $ref) {
+                $this->checkReference($path, "@" . $ref, "expression");
+            }
         } catch (SpecException $e) {
             $this->error($path, preg_replace('/^Invalid report spec:\n- /', "", $e->getMessage()));
         }

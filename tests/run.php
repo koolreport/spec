@@ -1,6 +1,6 @@
 <?php
 /**
- * Tests for koolreport/spec that need no database: expressions and validation.
+ * Tests for koolreport/spec that need no database: expressions, params and validation.
  *
  *   php tests/run.php [path/to/vendor/autoload.php]
  *
@@ -126,6 +126,9 @@ try {
 } catch (SpecException $e) {
     check("load: rejects invalid JSON", strpos($e->getMessage(), "not valid JSON") !== false);
 }
+
+// Params: relative dates, request values, references.
+require __DIR__ . "/params.php";
 
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

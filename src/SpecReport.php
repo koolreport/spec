@@ -10,6 +10,9 @@
  *       "datasets" => array(),          // optional: name => array("source", "query", "params")
  *       "params" => $_GET,              // values for the spec's declared params
  *       "strict" => false,              // true: datasets/rows/joins only, no queries, no JavaScript
+ *       "today" => null,                // optional fixed "today" for relative dates, e.g. "2005-05-31"
+ *       "timezone" => null,             // optional, default date_default_timezone_get()
+ *       "weekStart" => "monday",        // or "sunday"
  *   ));
  *   $report->run()->render();
  *
@@ -29,10 +32,15 @@ class SpecReport extends \koolreport\KoolReport
 {
     protected $spec;
     protected $specOptions;
+    /**
+     * @var Params
+     */
+    protected $specParams;
 
     /**
      * @param array|string $spec    The spec: an array, a JSON string, or a .json/.yaml file path
-     * @param array        $options dataSources, datasets, params, strict (see the class comment)
+     * @param array        $options dataSources, datasets, params, strict, today, timezone,
+     *                              weekStart (see the class comment)
      *
      * @throws SpecException When the spec is not valid
      */
@@ -42,7 +50,12 @@ class SpecReport extends \koolreport\KoolReport
         $this->specOptions = $options;
         Validator::assertValid($this->spec, $options);
         $this->viewDir = __DIR__;
-        parent::__construct($this->paramValues());
+        $this->specParams = new Params(
+            Utility::get($this->spec, "params", array()),
+            Utility::get($options, "params", array()),
+            $options
+        );
+        parent::__construct($this->specParams->values());
     }
 
     /**
@@ -83,25 +96,14 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * Param values: the defaults declared in the spec, overridden by options["params"], cast to the
-     * declared types. Undeclared values are ignored, so a request cannot inject other params.
+     * The report's params: typed values (the defaults declared in the spec, overridden by valid
+     * values in options["params"]; undeclared names are ignored) and the notices for invalid ones
+     *
+     * @return Params
      */
-    protected function paramValues()
+    public function getSpecParams()
     {
-        $given = Utility::get($this->specOptions, "params", array());
-        $values = array();
-        foreach (Utility::get($this->spec, "params", array()) as $name => $def) {
-            $value = array_key_exists($name, $given) ? $given[$name] : Utility::get($def, "default");
-            switch (Utility::get($def, "type", "string")) {
-            case "integer": $value = $value === null ? null : (int)$value; break;
-            case "number": $value = $value === null ? null : $value + 0; break;
-            case "boolean": $value = (bool)$value; break;
-            case "list": $value = $value === null ? array() : (array)$value; break;
-            default: $value = $value === null ? null : (is_array($value) ? reset($value) : (string)$value);
-            }
-            $values[$name] = $value;
-        }
-        return $values;
+        return $this->specParams;
     }
 
     protected function settings()
@@ -145,7 +147,10 @@ class SpecReport extends \koolreport\KoolReport
                 }
             }
             foreach (Utility::get($def, "steps", array()) as $step) {
-                $node = $node->pipe($this->buildStep(key($step), current($step)));
+                $process = $this->buildStep(key($step), current($step));
+                if ($process !== null) {
+                    $node = $node->pipe($process);
+                }
             }
             return $nodes[$store] = $node;
         };
@@ -155,30 +160,72 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * Query bindings: ":name" => literal, or "@param" for a report param
+     * Query bindings: ":name" => literal, or "@param" (also "@period.start", "@period.end",
+     * "@country.all") for a report param
      */
     protected function bindings($params)
     {
         $bound = array();
         foreach ($params as $key => $value) {
             $key = $key[0] === ":" ? $key : ":" . $key;
-            $bound[$key] = is_string($value) && strpos($value, "@") === 0
-                ? Utility::get($this->params, substr($value, 1))
+            $bound[$key] = Params::reference($value) !== null
+                ? $this->specParams->get(substr($value, 1), true)
                 : $value;
         }
         return $bound;
     }
 
+    /**
+     * Filter conditions with their "@param" values filled in. A condition on a param that is
+     * "all" or empty is dropped; [column, "between", "@range"] keeps the range's both ends.
+     */
+    protected function filterConditions($conditions)
+    {
+        $result = array();
+        foreach ($conditions as $condition) {
+            $ref = isset($condition[2]) ? Params::reference($condition[2]) : null;
+            if ($ref === null) {
+                $result[] = $condition;
+                continue;
+            }
+            if ($this->specParams->isUnset($ref[0])) {
+                continue;
+            }
+            $value = $this->specParams->get(substr($condition[2], 1));
+            if (is_array($value) && isset($value["start"])) {
+                // a date range: both ends inclusive, the end through the end of its day
+                $result[] = array($condition[0], $condition[1] === "notBetween" ? "notBetweenInclusive" : "betweenInclusive", $value["start"], $value["end"] . " 23:59:59");
+            } else {
+                $condition[2] = $value;
+                if (isset($condition[3]) && Params::reference($condition[3]) !== null) {
+                    $condition[3] = $this->specParams->get(substr($condition[3], 1));
+                }
+                $result[] = $condition;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * The process for one step, or null when it has nothing to do (a filter whose conditions
+     * were all dropped)
+     */
     protected function buildStep($name, $p)
     {
         $class = Registry::$steps[$name];
         switch ($name) {
+        case "filter":
+            $conditions = $this->filterConditions($p);
+            return $conditions ? new $class($conditions) : null;
         case "limit":
+            if (Params::reference($p) !== null) {
+                $p = $this->specParams->get(substr($p, 1));
+            }
             return new $class(is_array($p) ? $p : array($p));
         case "calculate":
             $columns = array();
             foreach ($p as $column => $expression) {
-                $columns[$column] = Expression::compile($expression);
+                $columns[$column] = Expression::compile($expression, $this->specParams);
             }
             return new $class($columns);
         case "group":
@@ -244,7 +291,7 @@ class SpecReport extends \koolreport\KoolReport
         if (isset($params["columns"]) && is_array($params["columns"])) {
             foreach ($params["columns"] as $column => $settings) {
                 if (is_array($settings) && isset($settings["format"]) && is_string($settings["format"])) {
-                    $ast = Expression::parse($settings["format"]);
+                    $ast = Expression::bindParams(Expression::parse($settings["format"]), $this->specParams);
                     $params["columns"][$column]["formatValue"] = function ($value, $row = null) use ($ast) {
                         return Expression::evaluate($ast, array_merge(is_array($row) ? $row : array(), array("value" => $value)));
                     };
