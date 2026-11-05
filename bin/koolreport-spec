@@ -4,10 +4,14 @@
  * Command line tools for koolreport/spec.
  *
  *   koolreport-spec explain report.json [--html]    what the report does, in plain language
+ *   koolreport-spec inputs report.json              its inputs as JSON Schema (choices listed in the spec;
+ *                                                    choices from data only from a running report)
  *   koolreport-spec eject report.json ClassName [dir] the report as KoolReport PHP: ClassName.php,
  *                                                    ClassName.view.php and index.php (dir: current)
  *       --framework=laravel  app/Reports/ClassName.php (+ view), a controller, a Blade view and the route
  *                            to add; dir is the Laravel app (default: current)
+ *
+ * With koolreport/mcp installed, the same commands are `koolreport spec explain|inputs|eject`.
  */
 // The project's autoloader: installed with Composer, this file is vendor/koolreport/spec/bin/koolreport-spec.
 // KOOLREPORT_AUTOLOAD=/path/to/vendor/autoload.php for any other layout.
@@ -24,8 +28,11 @@ $args = array_slice($argv, 1);
 $command = array_shift($args);
 $positional = array_values(array_filter($args, function ($a) { return $a[0] !== "-"; }));
 $file = isset($positional[0]) ? $positional[0] : null;
-if (!in_array($command, array("explain", "eject"), true) || $file === null || ($command === "eject" && !isset($positional[1]))) {
-    fwrite(STDERR, "usage: koolreport-spec explain <spec.json> [--html]\n       koolreport-spec eject <spec.json> <ClassName> [dir] [--framework=laravel]\n");
+// Called through `koolreport spec`, usage names that command.
+$name = getenv("KOOLREPORT_SPEC_COMMAND") ?: "koolreport-spec";
+if (!in_array($command, array("explain", "inputs", "eject"), true) || $file === null || ($command === "eject" && !isset($positional[1]))) {
+    fwrite(STDERR, "usage: $name explain <spec.json> [--html]\n       $name inputs <spec.json>\n"
+        . "       $name eject <spec.json> <ClassName> [dir] [--framework=laravel]\n");
     exit(1);
 }
 try {
@@ -62,6 +69,10 @@ try {
         exit(0);
     }
     $spec = \koolreport\spec\SpecReport::load($file);
+    if ($command === "inputs") {
+        echo json_encode(\koolreport\spec\Params::schema($spec), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
+        exit(0);
+    }
     $errors = \koolreport\spec\Validator::validate($spec);
     if ($errors) {
         fwrite(STDERR, "The spec has problems (explained anyway):\n");

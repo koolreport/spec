@@ -35,6 +35,9 @@
 10. Consistency: the JSON Schema and the validator agree on all 127 valid specs at hand (examples, eval references,
     model-written specs, `tests/fixtures/all-features.json` using every feature); a `"note"` must be text on inputs
     and layout nodes too (was accepted as a number); the schema says why any step name passes it (registered steps).
+11. `koolreport-spec inputs report.json` prints the inputs as JSON Schema. With koolreport/mcp installed, the commands
+    are also `koolreport spec explain|inputs|eject|check` (one `koolreport` command for every KoolReport tool);
+    `koolreport-spec` stays for koolreport/spec on its own.
 
 ## Version 0.2.0
 1. Params as the report's inputs: types `dateRange` and `date` with relative dates (`last 12 months`,

@@ -22,11 +22,12 @@ $report->run()->render();
   data, dependent lists) and the binding into queries come with them. Values live in the URL, so a link
   reopens the same view. Relative dates (`last 12 months`, `year to date`) keep defaults current.
 - Readable: `about` records the request, purpose, definitions and assumptions; `note` explains any part;
-  `koolreport-spec explain report.json` (or `Explainer::explain()`) says what a report does in plain language; with
-  `"explain" => true` each widget shows how its numbers were computed (query, values used, rows after each step).
+  `koolreport spec explain report.json` (`koolreport-spec explain` without koolreport/mcp; or `Explainer::explain()`)
+  says what a report does in plain language; with `"explain" => true` each widget shows how its numbers were
+  computed (query, values used, rows after each step).
 - The whole of KoolReport stays reachable: anything a spec cannot say is written in PHP, registered under a name
   (`"extensions"`: processes, functions, layout sections) and used by that name; the spec itself never holds code.
-- Eject: `koolreport-spec eject report.json SalesReport` writes the same report as ordinary KoolReport PHP (report class
+- Eject: `koolreport spec eject report.json SalesReport` writes the same report as ordinary KoolReport PHP (report class
   and view) to keep developing by hand; `--framework=laravel` writes it as a Laravel report, controller and Blade view.
 - Drill-down through inputs: click a bar or a row to go a level deeper (`"drill"`, `"when"`, a breadcrumb back up);
   every level is a URL.

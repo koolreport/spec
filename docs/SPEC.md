@@ -327,7 +327,9 @@ A spec should say what it is for and why each part is there, and a reader should
 - **Explanation:** `Explainer::explain($spec)` (Markdown) or `Explainer::explain($spec, "html")` says what the report
   does in plain language: inputs, where each data store's rows come from (with its SQL), every step as a sentence,
   what is shown, definitions and notes. It is generated from the spec, so it always matches what runs. On the
-  command line: `vendor/bin/koolreport-spec explain report.json`.
+  command line: `vendor/bin/koolreport spec explain report.json` (the `koolreport` command comes with koolreport/mcp,
+  part of KoolReport Pro; with koolreport/spec alone the same commands are `vendor/bin/koolreport-spec explain`,
+  `inputs` and `eject`).
 - **How was this computed:** with `"explain" => true` in the PHP options (developer mode; off by default), the page
   starts with a folded "How this report works" (the explanation), and each widget is followed by a folded
   "How was this computed?": the inputs in effect, the query with the values actually bound, and the number of rows
@@ -339,7 +341,7 @@ A spec can become an ordinary KoolReport report that a developer reads and keeps
 KoolReport feature available and no dependency on koolreport/spec:
 
 ```bash
-vendor/bin/koolreport-spec eject sales.json SalesReport [dir]
+vendor/bin/koolreport spec eject sales.json SalesReport [dir]
 ```
 
 or `\koolreport\spec\Ejector::eject($spec, "SalesReport", $options)` with the SpecReport options (then data source
@@ -355,7 +357,7 @@ bound to the URL by GETBinding) and `index.php`.
 - The data is checked to be the same: the tests eject reports and compare every data store with the spec's, for the
   default inputs and for others in the URL.
 
-**Laravel:** `vendor/bin/koolreport-spec eject sales.json SalesReport --framework=laravel` (run in the app; or the
+**Laravel:** `vendor/bin/koolreport spec eject sales.json SalesReport --framework=laravel` (run in the app; or the
 option `"framework" => "laravel"`, with `"namespace"`, default `App\Reports`) writes `app/Reports/SalesReport.php`
 (using `\koolreport\laravel\Friendship`, so the app's database connections are the data sources: none are written
 in the class unless their settings name a `class`, such as a CSV file) and its view, a controller
@@ -381,7 +383,8 @@ The assistant builds the URL; the report checks every value as it always does (a
 the default with a notice), so the schema adds no way in that the form does not have.
 
 `Params::schema($spec)` gives the same from the spec alone (choices from data are then named by their source,
-not listed); the MCP tool `koolreport_spec_inputs` returns it.
+not listed); `vendor/bin/koolreport spec inputs report.json` prints it, and the MCP tool `koolreport_spec_inputs`
+returns it.
 
 Measured (`ai-eval/bin/inputs-eval.php`, Haiku, requests such as "shipped or resolved orders in January 2004"
 on four reports): with the schema 45 of 48 answers over three runs became the URL values meant; with only the
@@ -389,8 +392,8 @@ input names, 7 of 16.
 
 ## With an assistant (MCP)
 
-The koolreport/mcp server gives assistants these tools for specs: `koolreport_check_spec` (every problem with
-its path), `koolreport_spec_explain` (the explanation above, to show the person before they rely on the numbers),
+The koolreport/mcp server gives assistants these tools for specs, each named after its command
+(`koolreport spec check` is `koolreport_spec_check`): `koolreport_spec_check` (every problem with its path), `koolreport_spec_explain` (the explanation above, to show the person before they rely on the numbers),
 `koolreport_spec_inputs` (the inputs as JSON Schema), `koolreport_spec_eject` (the spec as KoolReport PHP, also
 for Laravel), and the prompt `koolreport_plan_report`: from a request it asks only what a spec cannot default
 (measure, grain, scope, comparison, audience) and records the answers in `about`.
