@@ -1,5 +1,32 @@
 # Change Log
 
+## Version 0.3.0 (in progress)
+1. Readable reports: `about.request`; `note` on data stores, steps, inputs and layout nodes; `Explainer` (plain-language
+   explanation generated from the spec, Markdown or HTML) and `koolreport-spec explain`; the `"explain"` option shows
+   "How this report works" and, per widget, "How was this computed?" (inputs in effect, query and values used, rows
+   after each stage); `SpecReport::lineage()`.
+2. Full features without code in the spec: steps `copy`, `rowNumber`, `textCase`, `trim`, `dateFormat`, `numberBucket`,
+   `aggregate`, `appendRows`; joins `right` and `full`; extensions registered in PHP (option `"extensions"`: steps as a
+   Process class or a function returning one, functions for expressions, layout sections), used by name in the spec,
+   allowed in strict mode. A name that is not registered is an error, so a spec cannot call PHP by naming it.
+   Requires koolreport/core 6.8.1.
+3. Eject: `Ejector::eject()` and `koolreport-spec eject` write a spec as an ordinary KoolReport report (class, view
+   with a koolreport/inputs form, index.php), with notes as comments, expressions as PHP closures and registered
+   closures copied; credentials are left to fill in. Round-trip checked: same data as the spec report.
+4. Conditional layout and drill-down: `"when"` on any layout node; `"drill"` on Table and google.* widgets (a click
+   sets inputs from the clicked row and clears deeper ones; every level is a URL); `{"breadcrumb": [...]}`. The
+   explanation and ejection cover all three. The "All matches nothing" warning is not given for a store shown only
+   when its input is set.
+5. Data sources added by a report subclass (its `settings()` or traits such as `koolreport\laravel\Friendship`) can
+   be named in a spec: source names are checked once the settings are final. Choices from data are computed with the
+   same class.
+6. Export: `{"export": ["csv", "xlsx"], "data": ...}` download links with the current inputs; CSV built in (byte order
+   mark, formula-like text written as text), Excel through KoolReport Pro koolreport/excel; only offered stores;
+   `sendExport()` / `exportFile()`; ejected reports export too (Excel with ExcelExportable, CSV with the same writer).
+7. Laravel: eject with `--framework=laravel` (option `"framework"`) writes the report under `App\Reports` with
+   `koolreport\laravel\Friendship`, a controller, a Blade view and the route; app connections are not copied into the
+   class. Checked in a Laravel 13 app: same data as the spec report for every example, exports and drill work.
+
 ## Version 0.2.0
 1. Params as the report's inputs: types `dateRange` and `date` with relative dates (`last 12 months`,
    `current quarter`, `year to date`, `3 days ago`), `label`, `options` (a list, or from a data store),

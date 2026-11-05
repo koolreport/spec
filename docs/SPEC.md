@@ -39,9 +39,14 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
 $report->run()->render();
 ```
 
+**In a framework:** data sources a report adds itself are usable by name too. In Laravel,
+`class Report extends \koolreport\spec\SpecReport { use \koolreport\laravel\Friendship; }` makes the app's
+database connections (`"source": "mysql"`) available, and puts assets under `public/`. Source names are checked once the
+report's settings are final, with the same error message.
+
 Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined in PHP), `"today" => "2005-05-31"`
 (pins today for relative dates, e.g. for sample data), `"timezone"`, `"weekStart" => "sunday"` (default monday),
-`"query"` (the URL values the input form keeps; default `$_GET`).
+`"query"` (the URL values the input form keeps; default `$_GET`), `"explain" => true` (see Reading a report).
 
 ## Top level
 
@@ -49,7 +54,7 @@ Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined i
 |---|---|---|
 | `version` | no | `0` |
 | `title` | no | shown as the page heading; `{param}` is replaced by the param's value |
-| `about` | no | `{"purpose": ..., "definitions": {"term": "meaning"}, "assumptions": [...]}`, shown folded under the title |
+| `about` | no | `{"purpose": ..., "request": ..., "definitions": {"term": "meaning"}, "assumptions": [...]}`, shown folded under the title |
 | `params` | no | the report's inputs (below) |
 | `data` | yes | data store name => definition (below) |
 | `layout` | yes | list of nodes, rendered in order (below) |
@@ -64,7 +69,7 @@ Each store is exactly one of:
 | a query on a data source | `{"source": "shop", "query": "SELECT ... WHERE year = :year", "params": {":year": "@year"}}` |
 | a registered dataset (SQL defined in PHP) | `{"dataset": "sales_by_line", "params": {":year": "@year"}}` |
 | inline rows | `{"rows": [{"region": "North", "sales": 120500}, {"region": "South", "sales": 98750}]}` |
-| a join of two other stores | `{"join": {"left": "targets", "right": "actuals", "on": {"productLine": "productLine"}, "type": "inner"}}` (`type`: `inner` or `left`) |
+| a join of two other stores | `{"join": {"left": "targets", "right": "actuals", "on": {"productLine": "productLine"}, "type": "inner"}}` (`type`: `inner`, `left` (every left row), `right` (every right row) or `full` (every row of both)) |
 
 - Put values into SQL only through `params`: `":name"` => a literal, or a param reference (see Params).
   Lists work with `IN (:name)`. Never write values inside the SQL string.
@@ -89,6 +94,16 @@ Each store is exactly one of:
 | `difference` | `{"change": "sales"}`: change from the previous row |
 | `pivot` | `{"rows": ["year"], "columns": ["productLine"], "aggregates": {"sum": ["sales"]}}` (koolreport/pivot) |
 | `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}` (koolreport/cube) |
+| `copy` | `{"original": "amount"}`: a new column with the values of another |
+| `rowNumber` | `{"rank": 1}`: the row number, starting at 1 |
+| `textCase` | `{"upper": ["code"], "first-cap": ["name"]}`; cases `upper` `lower` `first-cap` `all-cap` |
+| `trim` | `["name", "city"]`: removes spaces around the values |
+| `dateFormat` | `{"orderDate": "d/m/Y"}` or `{"orderDate": {"from": "Y-m-d H:i:s", "to": "d/m/Y"}}` (PHP date formats) |
+| `numberBucket` | `{"amount": {"step": 1000, "formatString": "{from} - {to}", "prefix": "$"}}`: values into ranges of a fixed step |
+| `aggregate` | `{"share": ["sum", "amount"]}`: a column holding an aggregate over all rows (e.g. to compute a share) |
+| `appendRows` | `{"region": "Total", "amount": 0}` or a list of rows, added at the end |
+
+Any other process, including processes of your own, can be registered in PHP and used by name (see Extensions).
 
 ## Params
 
@@ -165,6 +180,13 @@ only, put `{"form": ["period", "status"], "submit": "Show"}` in the layout; `{"f
 | text | `{"text": "Figures in USD."}` |
 | form | `{"form": ["period", "status"], "submit": "Show"}` |
 | widget | `{"widget": "google.PieChart", "data": "sales", "title": "...", "columns": {...}, "options": {...}}` |
+| extension | `{"extension": "orgChart", "data": "staff"}`: a section rendered by PHP the developer registered (see Extensions) |
+| breadcrumb | `{"breadcrumb": ["year", "month"], "root": "All years"}`: the path down a drill, with links back up |
+| export | `{"export": ["csv", "xlsx"], "data": "orders", "label": "Download"}`: download links (see Export) |
+
+Any node may carry `"when"`: it is shown only if every condition holds. A condition is `"set"` (the param has a
+value, not All or empty), `"unset"`, a value, or a list of values: `{"year": "set", "month": "unset"}`,
+`{"level": "month"}`, `{"region": ["North", "South"]}`.
 
 Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName` with the prefixes
 `google`, `koolphp`, `chartjs`, `apexcharts`, `echarts`, `d3`, `morris`, `sparklines`, `datagrid`, `pivot`,
@@ -180,6 +202,48 @@ Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName`
 - `Card`: `{"widget": "Card", "data": "totals", "title": "Revenue", "value": "revenue", "baseValue": "lastYear"}`.
   `value` and `baseValue` name columns of the store; the first row is shown.
 
+## Drill-down
+
+Clicking an item of a widget sets inputs from its row, and the page reloads with them in the URL; `when` then shows
+the next level. Every level is a link (back button, bookmarks and shared links work), and the spec still holds no
+JavaScript: the runtime writes the click handler.
+
+```json
+"params": {
+  "year": {"type": "integer", "allowAll": true, "default": "all"},
+  "month": {"type": "integer", "allowAll": true, "default": "all"}
+},
+"layout": [
+  {"breadcrumb": ["year", "month"], "root": "All years"},
+  {"widget": "google.ColumnChart", "data": "byYear", "when": {"year": "unset"},
+   "drill": {"set": {"year": "year"}, "clear": ["month"]}},
+  {"widget": "google.ColumnChart", "data": "byMonth", "when": {"year": "set", "month": "unset"},
+   "drill": {"set": {"month": "month"}}},
+  {"widget": "Table", "data": "orders", "when": {"year": "set", "month": "set"}}
+]
+```
+
+- `"set"`: input => column of the clicked row (the column need not be shown); `"clear"`: inputs to reset, usually the
+  deeper levels.
+- Works on `Table` (row click) and every `google.*` chart (item click). A Table with drill shows its rows in data
+  order, so sort with a `sort` step rather than the Table's `sorting`.
+- The queries of a deeper level use the inputs as usual (`WHERE YEAR(orderDate) = :year`); a store shown only when
+  its input is set is not warned about All.
+
+## Export
+
+`{"export": ["csv", "xlsx"], "data": "orders"}` shows download links for a data store (or a list of them), with the
+inputs currently chosen. The file has the columns and labels of the first widget that shows the store (else every
+column).
+
+- `csv` is built in: UTF-8 with a byte order mark (spreadsheet programs read accents right), and a text that a
+  spreadsheet would run as a formula (`=`, `+`, `-`, `@`) is written as text.
+- `xlsx` needs KoolReport Pro (koolreport/excel).
+- Only stores that a shown export node offers can be downloaded.
+- `$report->run()->render()` sends the file itself. A page that prints HTML before the report calls
+  `if ($report->run()->sendExport()) { exit; }` before any output (else it shows a notice saying so).
+  `exportFile($format, $store)` returns the file instead of sending it.
+
 ## Expressions
 
 Used by `calculate` and column `format`. Columns by name (`price`), or any name in brackets (`[unit price]`).
@@ -189,7 +253,44 @@ Used by `calculate` and column `format`. Columns by name (`price`), or any name 
 - Functions: `round(x, decimals)` `floor` `ceil` `abs` `min(...)` `max(...)` `if(cond, a, b)` `coalesce(a, b, ...)`
   `concat(...)` `upper` `lower` `trim` `length` `substr(s, start, length)` `year(date)` `month(date)` `day(date)`
   `date(date, "d/m/Y")` `number(x, decimals)` (thousands separators)
-- Division by zero and arithmetic on null give null. Nothing else can be called.
+- Division by zero and arithmetic on null give null. Nothing else can be called, except functions the developer
+  registered in PHP (see Extensions).
+
+## Extensions
+
+A spec never contains code. What it cannot say is written in PHP by the developer, registered under a name, and
+used by that name in the spec. This is how a spec reaches any KoolReport process (including Pro packages and your
+own), any calculation and any custom rendering:
+
+```php
+<?php
+$report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
+    "dataSources" => array("shop" => array("connectionString" => "mysql:host=localhost;dbname=shop", "username" => "u", "password" => "p")),
+    "extensions" => array(
+        // steps: a Process class (given the step's settings), or a function returning a Process
+        "steps" => array(
+            "fillNull" => "koolreport\\cleandata\\FillNull",
+            "bigOrders" => function ($settings, $report) {
+                return new \koolreport\processes\Filter(array(array("amount", ">", $settings["over"])));
+            },
+        ),
+        // functions: usable in calculate and in column formats
+        "functions" => array("vat" => function ($amount) { return $amount * 0.1; }),
+        // layout: given the report and the node; returns or prints HTML
+        "layout" => array("notice" => function ($report, $node) { return "<p class='notice'>" . htmlspecialchars($node["message"]) . "</p>"; }),
+    ),
+));
+```
+
+```json
+{"steps": [{"fillNull": {"targetValue": 0}}, {"bigOrders": {"over": 1000}}, {"calculate": {"tax": "vat(amount)"}}]}
+```
+
+- A registered step gets exactly the settings written in the spec; checking them is the registered code's job.
+- Names may not reuse a built-in step or function. A name that is not registered is an error, so a spec cannot
+  call a PHP function by naming it.
+- Extensions are allowed in strict mode: they are code the developer chose to offer.
+- Validate with the same options (`Validator::check($spec, $options)`) so the validator knows the registered names.
 
 ## Strict mode
 
@@ -210,6 +311,52 @@ under the title. Use it to write down the choices made when the request was not 
   "assumptions": ["Months are by order date, not ship date"]
 }
 ```
+
+## Reading a report
+
+A spec should say what it is for and why each part is there, and a reader should be able to check a number.
+
+- `about.request`: the request the report was made from, in its author's words, next to `purpose`, `definitions`
+  and `assumptions`.
+- `note`: one line on any data store, step, input or layout node, saying why it is there:
+  `{"filter": [["status", "!=", "Cancelled"]], "note": "cancelled orders are not revenue"}`.
+- **Explanation:** `Explainer::explain($spec)` (Markdown) or `Explainer::explain($spec, "html")` says what the report
+  does in plain language: inputs, where each data store's rows come from (with its SQL), every step as a sentence,
+  what is shown, definitions and notes. It is generated from the spec, so it always matches what runs. On the
+  command line: `vendor/bin/koolreport-spec explain report.json`.
+- **How was this computed:** with `"explain" => true` in the PHP options (developer mode; off by default), the page
+  starts with a folded "How this report works" (the explanation), and each widget is followed by a folded
+  "How was this computed?": the inputs in effect, the query with the values actually bound, and the number of rows
+  after the source and after each step. `SpecReport::lineage()` returns the same after `run()`.
+
+## Eject to PHP
+
+A spec can become an ordinary KoolReport report that a developer reads and keeps working on, with every
+KoolReport feature available and no dependency on koolreport/spec:
+
+```bash
+vendor/bin/koolreport-spec eject sales.json SalesReport [dir]
+```
+
+or `\koolreport\spec\Ejector::eject($spec, "SalesReport", $options)` with the SpecReport options (then data source
+settings and registered extensions are carried over). It writes `SalesReport.php` (settings and setup: the same
+sources, queries, bound values and processes, notes as comments, expressions as PHP closures, registered closures
+copied from their source file), `SalesReport.view.php` (the widgets and, for inputs, a form with koolreport/inputs
+bound to the URL by GETBinding) and `index.php`.
+
+- Data source credentials are never copied: fill them in.
+- A relative date default ("last 12 months") becomes the dates it meant on the day of ejection.
+- Request values are cast to their types; they are no longer checked against their choices.
+- Arithmetic on a missing value follows PHP (null counts as 0) instead of giving null.
+- The data is checked to be the same: the tests eject reports and compare every data store with the spec's, for the
+  default inputs and for others in the URL.
+
+**Laravel:** `vendor/bin/koolreport-spec eject sales.json SalesReport --framework=laravel` (run in the app; or the
+option `"framework" => "laravel"`, with `"namespace"`, default `App\Reports`) writes `app/Reports/SalesReport.php`
+(using `\koolreport\laravel\Friendship`, so the app's database connections are the data sources: none are written
+in the class unless their settings name a `class`, such as a CSV file) and its view, a controller
+`app/Http/Controllers/SalesReportController.php` (downloads with `response()->download()` / `response()`), a Blade view
+`resources/views/reports/sales-report.blade.php`, and prints the route to add to `routes/web.php`.
 
 ## Errors
 

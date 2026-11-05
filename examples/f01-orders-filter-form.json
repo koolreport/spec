@@ -14,7 +14,11 @@
     "period": {
       "type": "dateRange",
       "label": "Order date",
-      "default": "year to date"
+      "default": [
+        "2005-01-01",
+        "2005-05-31"
+      ],
+      "note": "the sample data ends on 2005-05-31; on live data a relative default such as \"year to date\" fits"
     },
     "status": {
       "type": "list",
@@ -119,6 +123,13 @@
   "layout": [
     {
       "text": "Top {top} orders, status {status}, {country} / {city}"
+    },
+    {
+      "export": [
+        "csv",
+        "xlsx"
+      ],
+      "data": "orders"
     },
     {
       "widget": "Table",

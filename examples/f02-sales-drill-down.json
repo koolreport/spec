@@ -1,0 +1,38 @@
+{
+  "version": 0,
+  "title": "Sales",
+  "about": {
+    "purpose": "Sales by year; click a year for its months, a month for its orders",
+    "definitions": {"sales": "quantityOrdered × priceEach over the order lines"}
+  },
+  "params": {
+    "year": {"type": "integer", "label": "Year", "allowAll": true, "default": "all", "note": "set by clicking a year"},
+    "month": {"type": "integer", "label": "Month", "allowAll": true, "default": "all", "note": "set by clicking a month"}
+  },
+  "data": {
+    "byYear": {
+      "source": "automaker",
+      "query": "SELECT YEAR(o.orderDate) AS year, SUM(d.quantityOrdered * d.priceEach) AS sales FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber GROUP BY YEAR(o.orderDate) ORDER BY year"
+    },
+    "byMonth": {
+      "source": "automaker",
+      "query": "SELECT MONTH(o.orderDate) AS month, SUM(d.quantityOrdered * d.priceEach) AS sales FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber WHERE YEAR(o.orderDate) = :year GROUP BY MONTH(o.orderDate) ORDER BY month",
+      "params": {":year": "@year"}
+    },
+    "orders": {
+      "source": "automaker",
+      "query": "SELECT o.orderNumber, o.orderDate, c.customerName, SUM(d.quantityOrdered * d.priceEach) AS sales FROM orders o JOIN orderdetails d ON d.orderNumber = o.orderNumber JOIN customers c ON c.customerNumber = o.customerNumber WHERE YEAR(o.orderDate) = :year AND MONTH(o.orderDate) = :month GROUP BY o.orderNumber, o.orderDate, c.customerName ORDER BY o.orderDate",
+      "params": {":year": "@year", ":month": "@month"}
+    }
+  },
+  "layout": [
+    {"form": []},
+    {"breadcrumb": ["year", "month"], "root": "All years"},
+    {"widget": "google.ColumnChart", "data": "byYear", "when": {"year": "unset"}, "drill": {"set": {"year": "year"}, "clear": ["month"]},
+      "columns": {"year": {"type": "string"}, "sales": {"type": "number", "prefix": "$"}}},
+    {"widget": "google.ColumnChart", "data": "byMonth", "when": {"year": "set", "month": "unset"}, "drill": {"set": {"month": "month"}},
+      "columns": {"month": {"type": "string"}, "sales": {"type": "number", "prefix": "$"}}},
+    {"widget": "Table", "data": "orders", "when": {"year": "set", "month": "set"},
+      "columns": {"orderNumber": {"label": "Order"}, "orderDate": {"label": "Date"}, "customerName": {"label": "Customer"}, "sales": {"type": "number", "prefix": "$", "decimals": 2}}}
+  ]
+}

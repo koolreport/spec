@@ -26,6 +26,10 @@
         "purpose": {
           "type": "string"
         },
+        "request": {
+          "type": "string",
+          "description": "The request the report was made from, in its author's words"
+        },
         "definitions": {
           "type": "object",
           "additionalProperties": {
@@ -169,6 +173,10 @@
               "date",
               "dateRange"
             ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Why this is here, for people reading the spec; shown by the explanation"
           }
         },
         "additionalProperties": false
@@ -215,7 +223,7 @@
       "items": {
         "type": "object",
         "minProperties": 1,
-        "maxProperties": 1,
+        "maxProperties": 2,
         "properties": {
           "filter": {
             "type": "array",
@@ -388,9 +396,160 @@
               "row",
               "column"
             ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Why this is here, for people reading the spec; shown by the explanation"
+          },
+          "copy": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "new column => column to copy"
+          },
+          "rowNumber": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "new column => first number"
+          },
+          "textCase": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "upper",
+                "lower",
+                "first-cap",
+                "all-cap"
+              ]
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            }
+          },
+          "trim": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "dateFormat": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "to"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "column => PHP date format"
+          },
+          "numberBucket": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "step"
+              ],
+              "properties": {
+                "step": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "formatString": {
+                  "type": "string"
+                },
+                "decimals": {
+                  "type": "integer"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "suffix": {
+                  "type": "string"
+                },
+                "thousandSeparator": {
+                  "type": "string"
+                },
+                "decimalPoint": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "description": "column => buckets"
+          },
+          "aggregate": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "enum": [
+                    "sum",
+                    "count",
+                    "avg",
+                    "min",
+                    "max"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "new column => [aggregate, column]"
+          },
+          "appendRows": {
+            "oneOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                },
+                "minItems": 1
+              }
+            ]
           }
         },
-        "additionalProperties": false
+        "additionalProperties": {
+          "description": "A step registered in PHP by the developer (option \"extensions\"); the runtime validator checks its name"
+        },
+        "description": "One step: an object with one step key (built in, or registered in PHP), plus an optional \"note\""
       }
     },
     "store": {
@@ -412,6 +571,10 @@
             },
             "steps": {
               "$ref": "#/$defs/steps"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
           "additionalProperties": false
@@ -429,6 +592,10 @@
             },
             "steps": {
               "$ref": "#/$defs/steps"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
           "additionalProperties": false
@@ -447,6 +614,10 @@
             },
             "steps": {
               "$ref": "#/$defs/steps"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
           "additionalProperties": false
@@ -476,7 +647,9 @@
                 "type": {
                   "enum": [
                     "inner",
-                    "left"
+                    "left",
+                    "right",
+                    "full"
                   ]
                 }
               },
@@ -484,6 +657,10 @@
             },
             "steps": {
               "$ref": "#/$defs/steps"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
           "additionalProperties": false
@@ -500,6 +677,13 @@
           "properties": {
             "heading": {
               "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
             }
           },
           "additionalProperties": false
@@ -512,6 +696,13 @@
           "properties": {
             "text": {
               "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
             }
           },
           "additionalProperties": false
@@ -531,6 +722,13 @@
             },
             "submit": {
               "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
             }
           },
           "additionalProperties": false
@@ -547,10 +745,147 @@
             },
             "data": {
               "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "description": "Why this is here, for people reading the spec; shown by the explanation"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "drill": {
+              "type": "object",
+              "required": [
+                "set"
+              ],
+              "properties": {
+                "set": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "param => column of the clicked row"
+                },
+                "clear": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "description": "Clicking an item sets params from its row (Table, google.* charts)"
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "extension"
+          ],
+          "properties": {
+            "extension": {
+              "type": "string",
+              "description": "A layout section registered in PHP; other keys are its settings"
+            },
+            "note": {
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "breadcrumb"
+          ],
+          "properties": {
+            "breadcrumb": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "root": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "export",
+            "data"
+          ],
+          "properties": {
+            "export": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "csv",
+                  "xlsx"
+                ]
+              },
+              "minItems": 1,
+              "description": "Download formats: csv (built in), xlsx (KoolReport Pro koolreport/excel)"
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            }
+          },
+          "additionalProperties": false
         }
       ]
+    },
+    "when": {
+      "type": "object",
+      "description": "Shown only if every condition holds: param => \"set\" | \"unset\" | a value | a list of values",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": [
+              "string",
+              "number",
+              "integer",
+              "boolean"
+            ]
+          },
+          {
+            "type": "array",
+            "minItems": 1
+          }
+        ]
+      }
     }
   }
 }
