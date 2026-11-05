@@ -1,0 +1,581 @@
+<?php
+/**
+ * Says what a spec does, in plain language: its purpose and the request it came from, its
+ * inputs, where each data store's rows come from and what happens to them, the calculations and
+ * what is shown. Generated from the spec itself (no AI), so it always matches what runs.
+ *
+ *   echo \koolreport\spec\Explainer::explain($spec);            // Markdown
+ *   echo \koolreport\spec\Explainer::explain($spec, "html");
+ *
+ * The same sentences describe each stage in the "how was this computed" panel of a report run
+ * with the "explain" option (see SpecReport).
+ *
+ * @category  Spec
+ * @package   KoolReport
+ * @author    KoolPHP Inc <support@koolphp.net>
+ * @copyright 2017-2028 KoolPHP Inc
+ * @license   MIT License https://www.koolreport.com/license#mit-license
+ * @link      https://www.koolphp.net
+ */
+
+namespace koolreport\spec;
+
+class Explainer
+{
+    protected static $operators = array(
+        "=" => "is", "!=" => "is not", ">" => "is more than", ">=" => "is at least", "<" => "is less than",
+        "<=" => "is at most", "contain" => "contains", "notContain" => "does not contain", "startWith" => "starts with",
+        "notStartWith" => "does not start with", "endWith" => "ends with", "notEndWith" => "does not end with",
+        "between" => "is between", "notBetween" => "is not between", "in" => "is one of", "notIn" => "is not one of",
+    );
+
+    protected static $buckets = array(
+        "date" => "its date", "week" => "its week", "month" => "its month", "quarter" => "its quarter", "year" => "its year",
+        "hourofday" => "its hour of the day", "dayofweek" => "its day of the week", "dayofmonth" => "its day of the month",
+        "monthofyear" => "its month of the year", "hour" => "its hour",
+    );
+
+    protected $spec;
+
+    /**
+     * Explain a spec
+     *
+     * @param array|string $spec   The spec (array, JSON or file)
+     * @param string       $format "markdown" (default) or "html"
+     *
+     * @return string
+     */
+    public static function explain($spec, $format = "markdown")
+    {
+        $e = new static(SpecReport::load($spec));
+        $sections = $e->sections();
+        return $format === "html" ? static::html($sections) : static::markdown($sections);
+    }
+
+    public function __construct($spec)
+    {
+        $this->spec = $spec;
+    }
+
+    /**
+     * The explanation as a list of sections: array(title, list of items); an item is
+     * array("text" => ..., "code" => optional SQL, "note" => optional note)
+     */
+    public function sections()
+    {
+        $spec = $this->spec;
+        $sections = array();
+        $about = isset($spec["about"]) && is_array($spec["about"]) ? $spec["about"] : array();
+        $intro = array();
+        if (isset($about["purpose"])) {
+            $intro[] = array("text" => "Purpose: " . $about["purpose"]);
+        }
+        if (isset($about["request"])) {
+            $intro[] = array("text" => "Made from the request: \u{201C}" . $about["request"] . "\u{201D}");
+        }
+        $sections[] = array(isset($spec["title"]) ? $this->placeholders($spec["title"]) : "Report", $intro);
+
+        $inputs = array();
+        foreach ($this->paramDefs() as $name => $def) {
+            $inputs[] = array("text" => $this->describeInput($name, $def), "note" => isset($def["note"]) ? $def["note"] : null);
+        }
+        if ($inputs) {
+            $sections[] = array("Inputs", $inputs);
+        }
+
+        $data = isset($spec["data"]) && is_array($spec["data"]) ? $spec["data"] : array();
+        $stores = array();
+        foreach ($data as $store => $def) {
+            $stores[] = array("text" => "**$store**: " . $this->describeSource($def), "code" => isset($def["query"]) && isset($def["source"]) ? $def["query"] : null,
+                "note" => isset($def["note"]) ? $def["note"] : null);
+            foreach (isset($def["steps"]) && is_array($def["steps"]) ? $def["steps"] : array() as $step) {
+                $name = Registry::stepName($step);
+                $stores[] = array("text" => "then " . $this->describeStep($name, $name === null ? null : $step[$name]), "indent" => true,
+                    "note" => is_array($step) && isset($step["note"]) ? $step["note"] : null);
+            }
+        }
+        $sections[] = array("Data", $stores);
+
+        $shown = array();
+        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $node) {
+            $shown[] = array("text" => $this->describeNode($node) . (is_array($node) && isset($node["when"]) ? $this->describeWhen($node["when"]) : ""),
+                "note" => is_array($node) && isset($node["note"]) ? $node["note"] : null);
+        }
+        $sections[] = array("Shown", $shown);
+
+        $terms = array();
+        foreach (isset($about["definitions"]) && is_array($about["definitions"]) ? $about["definitions"] : array() as $term => $meaning) {
+            $terms[] = array("text" => "**$term**: $meaning");
+        }
+        foreach (isset($about["assumptions"]) && is_array($about["assumptions"]) ? $about["assumptions"] : array() as $assumption) {
+            $terms[] = array("text" => "Assumed: $assumption");
+        }
+        if ($terms) {
+            $sections[] = array("Definitions and assumptions", $terms);
+        }
+        return $sections;
+    }
+
+    /**
+     * "{year}" in a title or text, for readers: "[Year]" (the value chosen when the report runs)
+     */
+    protected function placeholders($text)
+    {
+        $defs = $this->paramDefs();
+        return preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function ($m) use ($defs) {
+            return isset($defs[$m[1]]) ? "[" . $this->inputName($m[1]) . "]" : $m[0];
+        }, (string)$text);
+    }
+
+    protected function paramDefs()
+    {
+        return isset($this->spec["params"]) && is_array($this->spec["params"]) ? $this->spec["params"] : array();
+    }
+
+    /**
+     * How a param is named for readers: its label, else its name
+     */
+    public function inputName($name)
+    {
+        $defs = $this->paramDefs();
+        return isset($defs[$name]["label"]) ? $defs[$name]["label"] : $name;
+    }
+
+    public function describeInput($name, $def)
+    {
+        $types = array("string" => "text", "number" => "number", "integer" => "whole number", "boolean" => "yes/no",
+            "date" => "date", "dateRange" => "date range", "list" => "one or more values");
+        $type = isset($def["type"]) ? $def["type"] : "string";
+        $text = "**" . $this->inputName($name) . "**" . (isset($def["label"]) ? " (`$name`)" : "") . ": " . (isset($types[$type]) ? $types[$type] : $type);
+        if (isset($def["options"]["data"])) {
+            $text .= ", chosen from the data store " . $def["options"]["data"]
+                . (isset($def["options"]["value"]) ? " (column " . $def["options"]["value"] . ")" : "");
+        } elseif (isset($def["options"]) && is_array($def["options"])) {
+            $choices = array();
+            foreach ($def["options"] as $option) {
+                $choices[] = is_array($option) ? (isset($option["label"]) ? $option["label"] : $this->value($option["value"])) : $this->value($option);
+            }
+            $text .= ", one of " . implode(", ", $choices);
+        }
+        if (!empty($def["allowAll"])) {
+            $text .= ", or All";
+        }
+        if (isset($def["dependsOn"]) && is_array($def["dependsOn"])) {
+            $text .= "; its choices follow " . implode(" and ", array_map(array($this, "inputName"), $def["dependsOn"]));
+        }
+        foreach (array("min" => "at least", "max" => "at most") as $bound => $words) {
+            if (isset($def[$bound])) {
+                $text .= "; $words " . $this->value($def[$bound]);
+            }
+        }
+        if (array_key_exists("default", $def)) {
+            $text .= "; default " . ($def["default"] === "all" ? "All" : $this->value($def["default"]));
+        }
+        return $text;
+    }
+
+    /**
+     * Where a data store's rows come from
+     */
+    public function describeSource($def)
+    {
+        if (!is_array($def)) {
+            return "not a valid data store";
+        }
+        if (isset($def["join"]) && is_array($def["join"])) {
+            $j = $def["join"];
+            $on = array();
+            foreach (isset($j["on"]) && is_array($j["on"]) ? $j["on"] : array() as $l => $r) {
+                $on[] = "$l = $r";
+            }
+            $left = isset($j["left"]) ? $j["left"] : "?";
+            $right = isset($j["right"]) ? $j["right"] : "?";
+            $kinds = array(
+                "left" => " (every row of $left, with the matching rows of $right where there are any).",
+                "right" => " (every row of $right, with the matching rows of $left where there are any).",
+                "full" => " (every row of both; rows match where they can).",
+            );
+            return "$left joined with $right on " . implode(" and ", $on)
+                . (isset($j["type"]) && isset($kinds[$j["type"]]) ? $kinds[$j["type"]] : " (only rows found in both).");
+        }
+        if (isset($def["rows"]) && is_array($def["rows"])) {
+            $first = reset($def["rows"]);
+            return count($def["rows"]) . " row(s) written in the spec" . (is_array($first) ? ", columns " . implode(", ", array_keys($first)) : "") . ".";
+        }
+        if (isset($def["dataset"])) {
+            return "the dataset " . $def["dataset"] . ", whose query is defined by the developer in PHP" . $this->describeBindings($def) . ".";
+        }
+        if (isset($def["source"])) {
+            if (isset($def["query"])) {
+                return "this query on " . $def["source"] . $this->describeBindings($def) . ":";
+            }
+            return "every row of the data source " . $def["source"] . ".";
+        }
+        return "not a valid data store";
+    }
+
+    protected function describeBindings($def)
+    {
+        $parts = array();
+        foreach (isset($def["params"]) && is_array($def["params"]) ? $def["params"] : array() as $key => $value) {
+            $parts[] = $key . " = " . $this->operand($value);
+        }
+        return $parts ? ", with " . implode(", ", $parts) : "";
+    }
+
+    /**
+     * A value in a sentence: an input by its name, else the value itself
+     */
+    protected function operand($value)
+    {
+        $ref = Params::reference($value);
+        if ($ref === null) {
+            return $this->value($value);
+        }
+        $name = $this->inputName($ref[0]);
+        switch ($ref[1]) {
+        case "start":
+            return "the start of $name";
+        case "end":
+            return "the end of $name";
+        case "all":
+            return "1 when $name is All";
+        }
+        return $name;
+    }
+
+    protected function value($value)
+    {
+        if (is_array($value)) {
+            return implode(", ", array_map(array($this, "value"), $value));
+        }
+        if (is_bool($value)) {
+            return $value ? "yes" : "no";
+        }
+        if ($value === null) {
+            return "nothing";
+        }
+        return (string)$value;
+    }
+
+    /**
+     * One step, as a sentence
+     *
+     * @param string|null $name The step name
+     * @param mixed       $p    Its settings
+     *
+     * @return string
+     */
+    public function describeStep($name, $p)
+    {
+        $columns = function ($v) {
+            return is_array($v) ? implode(", ", $v) : (string)$v;
+        };
+        switch ($name) {
+        case "filter":
+            $conditions = array();
+            foreach ((array)$p as $c) {
+                if (!is_array($c) || count($c) < 3) {
+                    continue;
+                }
+                $op = isset(static::$operators[$c[1]]) ? static::$operators[$c[1]] : $c[1];
+                $ref = Params::reference($c[2]);
+                if ($ref !== null && $ref[1] === null && isset($this->paramDefs()[$ref[0]]["type"]) && $this->paramDefs()[$ref[0]]["type"] === "dateRange") {
+                    $conditions[] = "{$c[0]} is within " . $this->inputName($ref[0]);
+                    continue;
+                }
+                $text = "{$c[0]} $op " . $this->operand($c[2]);
+                if (isset($c[3])) {
+                    $text .= " and " . $this->operand($c[3]);
+                }
+                if ($ref !== null) {
+                    $text .= " (left out when " . $this->inputName($ref[0]) . " is All or empty)";
+                }
+                $conditions[] = $text;
+            }
+            return "keeps the rows where " . implode(", and ", $conditions);
+        case "group":
+            $parts = array("grouped by " . $columns(isset($p["by"]) ? $p["by"] : "?"));
+            foreach ((array)$p as $agg => $cols) {
+                if ($agg !== "by") {
+                    $parts[] = array("sum" => "adding up", "count" => "counting", "avg" => "averaging", "min" => "taking the smallest", "max" => "taking the largest")[$agg] . " " . $columns($cols);
+                }
+            }
+            return implode(", ", $parts);
+        case "sort":
+            $parts = array();
+            foreach ((array)$p as $col => $dir) {
+                $parts[] = "$col " . ($dir === "desc" ? "(descending)" : "(ascending)");
+            }
+            return "sorted by " . implode(", then ", $parts);
+        case "limit":
+            if (Params::reference($p) !== null) {
+                return "keeps the first rows, as many as " . $this->operand($p);
+            }
+            return is_array($p) ? "keeps {$p[0]} rows after skipping {$p[1]}" : "keeps the first $p rows";
+        case "calculate":
+            $parts = array();
+            foreach ((array)$p as $col => $expr) {
+                $parts[] = "$col = $expr";
+            }
+            return "calculates " . implode("; ", $parts);
+        case "meta":
+            return "sets how " . implode(", ", array_keys((array)$p)) . " are shown";
+        case "rename":
+            $parts = array();
+            foreach ((array)$p as $from => $to) {
+                $parts[] = "$from to $to";
+            }
+            return "renames " . implode(", ", $parts);
+        case "only":
+            return "keeps only the columns " . $columns($p);
+        case "remove":
+            return "removes the columns " . $columns($p);
+        case "timeBucket":
+            $parts = array();
+            foreach ((array)$p as $col => $bucket) {
+                $parts[] = "$col becomes " . (isset(static::$buckets[$bucket]) ? static::$buckets[$bucket] : $bucket);
+            }
+            return implode(", ", $parts);
+        case "numberRange":
+            $parts = array();
+            foreach ((array)$p as $col => $ranges) {
+                $labels = array();
+                foreach ((array)$ranges as $label => $r) {
+                    $labels[] = "$label (" . ($r[0] === null ? "below " . $r[1] : ($r[1] === null ? $r[0] . " and above" : "from {$r[0]} to below {$r[1]}")) . ")";
+                }
+                $parts[] = "$col is put into ranges: " . implode(", ", $labels);
+            }
+            return implode("; ", $parts);
+        case "valueMap":
+            $parts = array();
+            foreach ((array)$p as $col => $map) {
+                $pairs = array();
+                foreach ((array)$map as $from => $to) {
+                    $pairs[] = "$from → $to";
+                }
+                $parts[] = "in $col, " . implode(", ", $pairs);
+            }
+            return "replaces values: " . implode("; ", $parts);
+        case "accumulate":
+            $parts = array();
+            foreach ((array)$p as $new => $col) {
+                $parts[] = "$new = running total of $col";
+            }
+            return "adds " . implode(", ", $parts);
+        case "difference":
+            $parts = array();
+            foreach ((array)$p as $new => $col) {
+                $parts[] = "$new = change of $col from the previous row";
+            }
+            return "adds " . implode(", ", $parts);
+        case "copy":
+            $parts = array();
+            foreach ((array)$p as $new => $col) {
+                $parts[] = "$new as a copy of $col";
+            }
+            return "adds " . implode(", ", $parts);
+        case "rowNumber":
+            $parts = array();
+            foreach ((array)$p as $col => $start) {
+                $parts[] = "$col = the row number, starting at $start";
+            }
+            return "adds " . implode(", ", $parts);
+        case "textCase":
+            $words = array("upper" => "upper case", "lower" => "lower case", "first-cap" => "a capital first letter", "all-cap" => "a capital on every word");
+            $parts = array();
+            foreach ((array)$p as $case => $cols) {
+                $parts[] = $columns($cols) . " in " . (isset($words[$case]) ? $words[$case] : $case);
+            }
+            return "writes " . implode(", ", $parts);
+        case "trim":
+            return "removes spaces around the values of " . $columns($p);
+        case "dateFormat":
+            $parts = array();
+            foreach ((array)$p as $col => $format) {
+                $parts[] = "$col as " . (is_array($format) ? $format["to"] . (isset($format["from"]) ? " (read as " . $format["from"] . ")" : "") : $format);
+            }
+            return "shows dates: " . implode(", ", $parts);
+        case "numberBucket":
+            $parts = array();
+            foreach ((array)$p as $col => $b) {
+                $parts[] = "$col is put into steps of " . (is_array($b) && isset($b["step"]) ? $b["step"] : "?");
+            }
+            return implode("; ", $parts);
+        case "aggregate":
+            $parts = array();
+            foreach ((array)$p as $new => $agg) {
+                $words = array("sum" => "the total", "count" => "the count", "avg" => "the average", "min" => "the smallest", "max" => "the largest");
+                $parts[] = "$new = " . (is_array($agg) && isset($words[$agg[0]]) ? $words[$agg[0]] . " of " . $agg[1] : json_encode($agg)) . " over all rows";
+            }
+            return "adds " . implode(", ", $parts);
+        case "appendRows":
+            $rows = is_array($p) && isset($p[0]) ? $p : array($p);
+            return "adds " . count($rows) . " row(s) written in the spec";
+        case "pivot":
+            $aggs = array();
+            foreach (isset($p["aggregates"]) ? (array)$p["aggregates"] : array() as $op => $cols) {
+                $aggs[] = "$op of " . $columns($cols);
+            }
+            return "pivoted: rows " . $columns(isset($p["rows"]) ? $p["rows"] : "-") . ", columns " . $columns(isset($p["columns"]) ? $p["columns"] : "-") . ", " . implode(", ", $aggs);
+        case "cube":
+            $aggs = array();
+            foreach ((array)$p as $k => $v) {
+                if ($k !== "row" && $k !== "column") {
+                    $aggs[] = "$k of $v";
+                }
+            }
+            return "cross-tab of " . (isset($p["row"]) ? $p["row"] : "?") . " by " . (isset($p["column"]) ? $p["column"] : "?") . ", " . implode(", ", $aggs);
+        }
+        if ($name !== null && !isset(Registry::$steps[$name])) {
+            return "$name, a step defined by the developer in PHP" . ($p === null || $p === array() ? "" : ", with " . json_encode($p, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        }
+        return "step " . ($name === null ? "(invalid)" : $name);
+    }
+
+    /**
+     * One layout node, as a sentence
+     */
+    public function describeNode($node)
+    {
+        if (!is_array($node)) {
+            return "(invalid)";
+        }
+        if (isset($node["export"])) {
+            $names = array("csv" => "CSV", "xlsx" => "Excel");
+            return "links to download " . implode(", ", (array)(isset($node["data"]) ? $node["data"] : array())) . " as "
+                . implode(" or ", array_map(function ($f) use ($names) { return isset($names[$f]) ? $names[$f] : $f; }, (array)$node["export"]))
+                . ", with the inputs chosen";
+        }
+        if (isset($node["breadcrumb"])) {
+            return "a breadcrumb back up through " . implode(", ", array_map(array($this, "inputName"), (array)$node["breadcrumb"]));
+        }
+        if (array_key_exists("form", $node)) {
+            return $node["form"] ? "a form to choose " . implode(", ", array_map(array($this, "inputName"), (array)$node["form"])) : "(the automatic form is hidden)";
+        }
+        if (isset($node["extension"])) {
+            return "the section " . $node["extension"] . ", defined by the developer in PHP";
+        }
+        if (isset($node["heading"])) {
+            return "the heading \u{201C}" . $this->placeholders($node["heading"]) . "\u{201D}";
+        }
+        if (isset($node["text"])) {
+            return "the text \u{201C}" . $this->placeholders($node["text"]) . "\u{201D}";
+        }
+        if (!isset($node["widget"])) {
+            return "(invalid)";
+        }
+        $widget = (string)$node["widget"];
+        $kind = strpos($widget, ".") !== false ? substr($widget, strpos($widget, ".") + 1) . " (" . substr($widget, 0, strpos($widget, ".")) . ")" : $widget;
+        $text = "a " . $kind;
+        if (isset($node["data"])) {
+            $text .= " of " . $node["data"];
+        }
+        if (isset($node["columns"]) && is_array($node["columns"])) {
+            $cols = array();
+            foreach ($node["columns"] as $col => $settings) {
+                $label = is_array($settings) && isset($settings["label"]) ? $settings["label"] : (is_int($col) ? $settings : $col);
+                $cols[] = (string)$label;
+            }
+            $text .= ": " . implode(", ", $cols);
+        }
+        if (isset($node["title"]) && is_string($node["title"])) {
+            $text .= ", titled \u{201C}" . $node["title"] . "\u{201D}";
+        }
+        if (isset($node["drill"]["set"]) && is_array($node["drill"]["set"])) {
+            $sets = array();
+            foreach ($node["drill"]["set"] as $param => $column) {
+                $sets[] = $this->inputName($param) . " to its $column";
+            }
+            $text .= "; clicking an item sets " . implode(" and ", $sets);
+            if (!empty($node["drill"]["clear"])) {
+                $text .= " and clears " . implode(", ", array_map(array($this, "inputName"), (array)$node["drill"]["clear"]));
+            }
+        }
+        return $text;
+    }
+
+    /**
+     * SQL laid out for reading: a long one-line query is broken before its main clauses
+     * (FROM, JOIN, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, UNION); quoted text is left alone
+     *
+     * @param string $sql The query
+     *
+     * @return string
+     */
+    public static function formatSql($sql)
+    {
+        $sql = trim((string)$sql);
+        if (strpos($sql, "\n") !== false || strlen($sql) <= 80) {
+            return $sql;
+        }
+        $parts = preg_split('/(\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*")/', $sql, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 0) {
+                $parts[$i] = preg_replace('/\s+(FROM|(?:LEFT |RIGHT |INNER |OUTER |CROSS |FULL )*JOIN|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|UNION(?: ALL)?)\b/i', "\n$1", $part);
+            }
+        }
+        return implode("", $parts);
+    }
+
+    /**
+     * " (shown when Year is chosen and Month is not)"
+     */
+    public function describeWhen($when)
+    {
+        $parts = array();
+        foreach ((array)$when as $name => $condition) {
+            $input = $this->inputName($name);
+            if ($condition === "set") {
+                $parts[] = "$input is chosen";
+            } elseif ($condition === "unset") {
+                $parts[] = "$input is not chosen";
+            } elseif (is_array($condition)) {
+                $parts[] = "$input is one of " . $this->value($condition);
+            } else {
+                $parts[] = "$input is " . $this->value($condition);
+            }
+        }
+        return $parts ? " (shown when " . implode(" and ", $parts) . ")" : "";
+    }
+
+    public static function markdown($sections)
+    {
+        $out = "";
+        foreach ($sections as $i => $section) {
+            $out .= ($i === 0 ? "# " : "\n## ") . $section[0] . "\n\n";
+            foreach ($section[1] as $item) {
+                $out .= (empty($item["indent"]) ? "- " : "  - ") . $item["text"] . "\n";
+                if (!empty($item["code"])) {
+                    $out .= "\n  ```sql\n  " . str_replace("\n", "\n  ", static::formatSql($item["code"])) . "\n  ```\n\n";
+                }
+                if (!empty($item["note"])) {
+                    $out .= (empty($item["indent"]) ? "  " : "    ") . "*Note: " . $item["note"] . "*\n";
+                }
+            }
+        }
+        return $out;
+    }
+
+    public static function html($sections)
+    {
+        $out = "<div class=\"koolreport-spec-explain\">";
+        foreach ($sections as $i => $section) {
+            $out .= ($i === 0 ? "<h3>" : "<h4>") . htmlspecialchars($section[0]) . ($i === 0 ? "</h3>" : "</h4>") . "<ul>";
+            foreach ($section[1] as $item) {
+                $text = preg_replace('/\*\*(.+?)\*\*/', '<b>$1</b>', htmlspecialchars($item["text"]));
+                $text = preg_replace('/`(.+?)`/', '<code>$1</code>', $text);
+                $out .= "<li" . (empty($item["indent"]) ? "" : " style=\"margin-left:1.5em\"") . ">" . $text;
+                if (!empty($item["code"])) {
+                    $out .= "<pre style=\"white-space:pre-wrap\"><code>" . htmlspecialchars(static::formatSql($item["code"])) . "</code></pre>";
+                }
+                if (!empty($item["note"])) {
+                    $out .= "<br><i>Note: " . htmlspecialchars($item["note"]) . "</i>";
+                }
+                $out .= "</li>";
+            }
+            $out .= "</ul>";
+        }
+        return $out . "</div>";
+    }
+}

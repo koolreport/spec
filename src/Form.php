@@ -43,8 +43,6 @@ class Form
      */
     public static $proInputs = true;
 
-    protected static $styled = false;
-
     /**
      * The form's HTML
      *
@@ -60,11 +58,9 @@ class Form
     {
         $params = $report->getSpecParams();
         $defs = $params->defs();
-        $html = "";
-        if (!static::$styled) {
-            static::$styled = true;
-            $html .= static::assets();
-        }
+        // With every form, not once per process: persistent PHP workers (RoadRunner, Swoole,
+        // FrankenPHP) keep static state between requests. The block is small and repeating it is harmless.
+        $html = static::assets();
         $html .= "<form method=\"get\" class=\"koolreport-spec-form\" onsubmit=\"koolreportSpecPrepare(this)\">\n";
         $html .= static::hiddenFields($query, $names);
         $parents = array();

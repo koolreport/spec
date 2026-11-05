@@ -8,12 +8,13 @@
     "authors": [{"name": "KoolPHP Inc", "homepage": "https://www.koolphp.net"}],
     "require": {
         "php": ">=7.0",
-        "koolreport/core": "^6.8"
+        "koolreport/core": "^6.8.1"
     },
     "suggest": {
         "symfony/yaml": "To write specs in YAML as well as JSON",
         "koolreport/pro": "For the Pro widgets (chartjs, apexcharts, echarts, datagrid, pivot, ...)"
     },
+    "bin": ["bin/koolreport-spec"],
     "autoload": {
         "psr-4": {"koolreport\\spec\\": "src/"}
     }

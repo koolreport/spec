@@ -60,13 +60,66 @@ class Registry
         "valueMap" => "koolreport\\processes\\ValueMap",
         "accumulate" => "koolreport\\processes\\AccumulativeColumn",
         "difference" => "koolreport\\processes\\DifferenceColumn",
+        "copy" => "koolreport\\processes\\CopyColumn",
+        "rowNumber" => "koolreport\\processes\\RowNumColumn",
+        "textCase" => "koolreport\\processes\\StringCase",
+        "trim" => "koolreport\\processes\\StringTrim",
+        "dateFormat" => "koolreport\\processes\\DateTimeFormat",
+        "numberBucket" => "koolreport\\processes\\NumberBucket",
+        "aggregate" => "koolreport\\processes\\AggregatedColumn",
+        "appendRows" => "koolreport\\processes\\AppendRow",
         "pivot" => "koolreport\\pivot\\processes\\Pivot",
         "cube" => "koolreport\\cube\\processes\\Cube",
     );
 
+    /**
+     * Join types and their process
+     */
+    public static $joins = array(
+        "inner" => "koolreport\\processes\\Join",
+        "left" => "koolreport\\processes\\LeftJoin",
+        "right" => "koolreport\\processes\\RightJoin",
+        "full" => "koolreport\\processes\\FullJoin",
+    );
+
+    public static $cases = array("upper", "lower", "first-cap", "all-cap");
+
     public static $timeBuckets = array("date", "week", "month", "quarter", "year", "hourofday", "dayofweek", "dayofmonth", "monthofyear", "hour");
     public static $filterOperators = array("=", "!=", ">", ">=", "<", "<=", "contain", "notContain", "startWith", "notStartWith", "endWith", "notEndWith", "between", "notBetween", "in", "notIn");
     public static $aggregates = array("sum", "count", "avg", "min", "max");
+
+    /**
+     * The client event a widget fires when an item is clicked, with the clicked row's index in
+     * its data: what "drill" listens to. Null for widgets drill does not support yet.
+     *
+     * @param string $class Fully qualified widget class
+     *
+     * @return string|null
+     */
+    public static function drillEvent($class)
+    {
+        $class = ltrim((string)$class, "\\");
+        if ($class === "koolreport\\widgets\\koolphp\\Table") {
+            return "rowClick";
+        }
+        return strpos($class, "koolreport\\widgets\\google\\") === 0 ? "select" : null;
+    }
+
+    /**
+     * The name of a step: its one key besides "note"
+     *
+     * @param mixed $step A step, e.g. {"group": {...}, "note": "why"}
+     *
+     * @return string|null
+     */
+    public static function stepName($step)
+    {
+        if (!is_array($step)) {
+            return null;
+        }
+        $keys = array_values(array_diff(array_keys($step), array("note")));
+        return count($keys) === 1 && is_string($keys[0]) ? $keys[0] : null;
+    }
 
     /**
      * The Composer package a KoolReport class comes from: "core" for koolreport\widgets\..., else the

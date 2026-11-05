@@ -133,5 +133,20 @@ require __DIR__ . "/params.php";
 // The input form and options from data.
 require __DIR__ . "/form.php";
 
+// Notes, about.request, the explanation and the "how was this computed" panel.
+require __DIR__ . "/explain.php";
+
+// Reviewed process steps, join types and extensions registered in PHP.
+require __DIR__ . "/extend.php";
+
+// Ejecting a spec to KoolReport PHP, round-trip checked.
+require __DIR__ . "/eject.php";
+
+// Conditional layout, drill-down and breadcrumbs.
+require __DIR__ . "/drill.php";
+
+// Export: links, CSV, Excel, only what the page offers, ejected.
+require __DIR__ . "/export.php";
+
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

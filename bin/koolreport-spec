@@ -1,0 +1,76 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Command line tools for koolreport/spec.
+ *
+ *   koolreport-spec explain report.json [--html]    what the report does, in plain language
+ *   koolreport-spec eject report.json ClassName [dir] the report as KoolReport PHP: ClassName.php,
+ *                                                    ClassName.view.php and index.php (dir: current)
+ *       --framework=laravel  app/Reports/ClassName.php (+ view), a controller, a Blade view and the route
+ *                            to add; dir is the Laravel app (default: current)
+ */
+// The project's autoloader: installed with Composer, this file is vendor/koolreport/spec/bin/koolreport-spec.
+// KOOLREPORT_AUTOLOAD=/path/to/vendor/autoload.php for any other layout.
+foreach (array(getenv("KOOLREPORT_AUTOLOAD"), __DIR__ . "/../../../autoload.php", __DIR__ . "/../vendor/autoload.php", getcwd() . "/vendor/autoload.php") as $autoload) {
+    if ($autoload && is_file($autoload)) {
+        require_once $autoload;
+        break;
+    }
+}
+if (!class_exists("koolreport\\spec\\Explainer")) {
+    require_once __DIR__ . "/../autoload-dev.php";
+}
+$args = array_slice($argv, 1);
+$command = array_shift($args);
+$positional = array_values(array_filter($args, function ($a) { return $a[0] !== "-"; }));
+$file = isset($positional[0]) ? $positional[0] : null;
+if (!in_array($command, array("explain", "eject"), true) || $file === null || ($command === "eject" && !isset($positional[1]))) {
+    fwrite(STDERR, "usage: koolreport-spec explain <spec.json> [--html]\n       koolreport-spec eject <spec.json> <ClassName> [dir] [--framework=laravel]\n");
+    exit(1);
+}
+try {
+    if ($command === "eject") {
+        $dir = isset($positional[2]) ? rtrim($positional[2], "/") : getcwd();
+        $options = array();
+        foreach ($args as $arg) {
+            if (strpos($arg, "--framework=") === 0) {
+                $options["framework"] = substr($arg, strlen("--framework="));
+            }
+        }
+        $files = \koolreport\spec\Ejector::eject($file, $positional[1], $options);
+        $route = isset($files["routes"]) ? $files["routes"] : null;
+        unset($files["routes"]);
+        foreach ($files as $name => $code) {
+            if (is_file("$dir/$name")) {
+                fwrite(STDERR, "$dir/$name exists; not overwritten\n");
+                exit(1);
+            }
+        }
+        foreach ($files as $name => $code) {
+            if (!is_dir(dirname("$dir/$name"))) {
+                mkdir(dirname("$dir/$name"), 0777, true);
+            }
+            file_put_contents("$dir/$name", $code);
+            echo "wrote $dir/$name\n";
+        }
+        if ($route !== null) {
+            echo "Add to routes/web.php:\n    $route\n";
+        }
+        echo ($route === null ? "Fill in the data source credentials in {$positional[1]}.php. " : "Data sources are the app's connections (config/database.php). ")
+            . "Extensions registered in PHP are not known on the\n"
+            . "command line: eject from PHP with the same options (\\koolreport\\spec\\Ejector::eject) to copy them.\n";
+        exit(0);
+    }
+    $spec = \koolreport\spec\SpecReport::load($file);
+    $errors = \koolreport\spec\Validator::validate($spec);
+    if ($errors) {
+        fwrite(STDERR, "The spec has problems (explained anyway):\n");
+        foreach ($errors as $e) {
+            fwrite(STDERR, "- " . ($e["path"] !== "" ? $e["path"] . ": " : "") . $e["message"] . "\n");
+        }
+    }
+    echo \koolreport\spec\Explainer::explain($spec, in_array("--html", $args, true) ? "html" : "markdown");
+} catch (\koolreport\spec\SpecException $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(1);
+}

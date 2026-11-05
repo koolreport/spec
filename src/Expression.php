@@ -11,6 +11,8 @@
  *              concat(a, b, ...) upper lower trim length substr(s, start[, length])
  *              year(date) month(date) day(date) date(date, format) number(x[, decimals])
  *              param('name'): a report param ('period.start' / 'period.end' for a date range)
+ *              and the functions the developer registers in PHP (SpecReport option
+ *              "extensions" => array("functions" => array("vat" => function ($amount) {...})))
  *
  * @category  Spec
  * @package   KoolReport
@@ -35,21 +37,36 @@ class Expression
     protected $tokens;
     protected $pos;
     protected $source;
+    protected $extensions = array();
+
+    /**
+     * The built-in function names (registered functions cannot reuse them)
+     *
+     * @return array
+     */
+    public static function functionNames()
+    {
+        return array_keys(static::$functions);
+    }
 
     /**
      * Parse an expression into a function of a row
      *
-     * @param string      $source The expression
-     * @param Params|null $params Values for param('name')
+     * @param string      $source    The expression
+     * @param Params|null $params    Values for param('name')
+     * @param array       $functions Functions registered by the developer: name => callable
      *
      * @return \Closure function(array $row): mixed
      * @throws SpecException When the expression is not valid
      */
-    public static function compile($source, $params = null)
+    public static function compile($source, $params = null, $functions = array())
     {
-        $ast = static::parse($source);
+        $ast = static::parse($source, array_keys($functions));
         if ($params !== null) {
             $ast = static::bindParams($ast, $params);
+        }
+        if ($functions) {
+            $ast = static::bindFunctions($ast, $functions);
         }
         return function ($row) use ($ast) {
             return Expression::evaluate($ast, $row);
@@ -59,14 +76,16 @@ class Expression
     /**
      * Parse an expression into a syntax tree
      *
-     * @param string $source The expression
+     * @param string $source     The expression
+     * @param array  $extensions Names of functions registered by the developer
      *
      * @return array The tree
      * @throws SpecException When the expression is not valid
      */
-    public static function parse($source)
+    public static function parse($source, $extensions = array())
     {
         $parser = new static();
+        $parser->extensions = array_map("strtolower", $extensions);
         $parser->source = (string)$source;
         $parser->tokens = $parser->tokenize($parser->source);
         $parser->pos = 0;
@@ -124,6 +143,67 @@ class Expression
                 foreach ($part as $arg) {
                     if (is_array($arg)) {
                         $names = array_merge($names, static::params($arg));
+                    }
+                }
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Replace calls to registered functions with the function itself. Until then such a call
+     * evaluates to null: a name in a spec never calls anything by that name.
+     *
+     * @param array $ast       A parsed expression
+     * @param array $functions name => callable
+     *
+     * @return array
+     */
+    public static function bindFunctions($ast, $functions)
+    {
+        $byName = array();
+        foreach ($functions as $name => $callable) {
+            $byName[strtolower($name)] = $callable;
+        }
+        if ($ast[0] === "ext" && isset($byName[$ast[1]])) {
+            $callable = $byName[$ast[1]];
+            $args = array();
+            foreach ($ast[2] as $arg) {
+                $args[] = static::bindFunctions($arg, $functions);
+            }
+            return array("extfn", function ($values) use ($callable) {
+                return call_user_func_array($callable, $values);
+            }, $args);
+        }
+        foreach ($ast as $i => $part) {
+            if ($i > 0 && is_array($part) && isset($part[0]) && is_string($part[0])) {
+                $ast[$i] = static::bindFunctions($part, $functions);
+            } elseif ($i > 0 && is_array($part)) {
+                foreach ($part as $j => $arg) {
+                    $ast[$i][$j] = static::bindFunctions($arg, $functions);
+                }
+            }
+        }
+        return $ast;
+    }
+
+    /**
+     * The registered functions an expression calls
+     *
+     * @param array $ast A parsed expression
+     *
+     * @return array Names
+     */
+    public static function extensions($ast)
+    {
+        $names = $ast[0] === "ext" ? array($ast[1]) : array();
+        foreach (array_slice($ast, 1) as $part) {
+            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
+                $names = array_merge($names, static::extensions($part));
+            } elseif (is_array($part)) {
+                foreach ($part as $arg) {
+                    if (is_array($arg)) {
+                        $names = array_merge($names, static::extensions($arg));
                     }
                 }
             }
@@ -349,6 +429,16 @@ class Expression
         case "name":
             if ($this->accept("(")) {
                 $name = strtolower($t[1]);
+                if (!isset(static::$functions[$name]) && in_array($name, $this->extensions, true)) {
+                    $args = array();
+                    if (!$this->accept(")")) {
+                        do {
+                            $args[] = $this->ternary();
+                        } while ($this->accept(","));
+                        $this->expect(")");
+                    }
+                    return array("ext", $name, $args);
+                }
                 if (!isset(static::$functions[$name])) {
                     $this->fail("unknown function \"{$t[1]}\" (available: " . implode(", ", array_keys(static::$functions)) . ")");
                 }
@@ -445,6 +535,16 @@ class Expression
                 $args[] = static::evaluate($arg, $row);
             }
             return static::call($ast[1], $args);
+        case "extfn":
+            // a registered function, bound by bindFunctions(); an unbound "ext" call falls through to null
+            if ($ast[1] instanceof \Closure) {
+                $args = array();
+                foreach ($ast[2] as $arg) {
+                    $args[] = static::evaluate($arg, $row);
+                }
+                return call_user_func($ast[1], $args);
+            }
+            return null;
         }
         return null;
     }
