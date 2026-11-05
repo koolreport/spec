@@ -32,6 +32,9 @@
    `koolreport_spec_explain` and `koolreport_spec_eject`. The validator no longer needs koolreport/core loaded.
 9. A choice given in another letter case is taken when exactly one choice matches (`?status[]=on+hold` is
    "On Hold"; `ALL` is All); the choice's own spelling is used. An exact match wins; several matches are refused.
+10. Consistency: the JSON Schema and the validator agree on all 127 valid specs at hand (examples, eval references,
+    model-written specs, `tests/fixtures/all-features.json` using every feature); a `"note"` must be text on inputs
+    and layout nodes too (was accepted as a number); the schema says why any step name passes it (registered steps).
 
 ## Version 0.2.0
 1. Params as the report's inputs: types `dateRange` and `date` with relative dates (`last 12 months`,

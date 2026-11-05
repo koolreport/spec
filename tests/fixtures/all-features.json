@@ -1,0 +1,66 @@
+{
+  "version": 0,
+  "title": "Every feature {year}",
+  "about": {
+    "purpose": "Exercise every spec feature once, for the schema and validator tests.",
+    "request": "Show sales by year, then by month, with downloads.",
+    "definitions": {"sales": "quantity times unit price"},
+    "assumptions": ["Cancelled orders count"]
+  },
+  "params": {
+    "year": {"type": "integer", "label": "Year", "allowAll": true, "default": "all", "note": "set by clicking a year"},
+    "month": {"type": "integer", "label": "Month", "allowAll": true, "default": "all"},
+    "period": {"type": "dateRange", "label": "Period", "default": "2004-01-01..2004-12-31", "min": "2003-01-01"},
+    "lines": {"type": "list", "label": "Lines", "options": [{"value": "Cars", "label": "Classic cars"}, "Planes"], "allowAll": true, "default": "all"},
+    "big": {"type": "boolean", "label": "Big only", "default": false},
+    "region": {"type": "string", "label": "Region", "options": {"data": "regions", "value": "region"}, "allowAll": true, "default": "all"},
+    "city": {"type": "list", "label": "City", "options": {"data": "cities", "value": "city", "label": "city"}, "dependsOn": ["region"]}
+  },
+  "data": {
+    "regions": {"rows": [{"region": "North"}, {"region": "South"}]},
+    "cities": {"rows": [{"region": "North", "city": "Oslo"}, {"region": "South", "city": "Rome"}], "steps": [{"filter": [["region", "=", "@region"]]}]},
+    "sales": {
+      "rows": [
+        {"year": 2003, "month": 1, "line": " Cars ", "day": "2003-01-05", "amount": 120, "id": 1},
+        {"year": 2004, "month": 2, "line": "planes", "day": "2004-02-11", "amount": 340, "id": 2}
+      ],
+      "note": "two sample rows",
+      "steps": [
+        {"trim": ["line"]},
+        {"textCase": {"first-cap": ["line"]}, "note": "names as people write them"},
+        {"copy": {"original": "amount"}},
+        {"rowNumber": {"rank": 1}},
+        {"dateFormat": {"day": {"from": "Y-m-d", "to": "d/m/Y"}}},
+        {"numberBucket": {"original": {"step": 100}}},
+        {"aggregate": {"total": ["sum", "amount"]}},
+        {"calculate": {"share": "round(amount / total * 100, 1)"}},
+        {"filter": [["year", "=", "@year"]]},
+        {"sort": {"amount": "desc"}},
+        {"limit": 10},
+        {"appendRows": [{"line": "Total", "amount": 460}]}
+      ]
+    },
+    "byYear": {"rows": [{"year": 2003, "amount": 120}, {"year": 2004, "amount": 340}], "steps": [{"group": {"by": "year", "sum": ["amount"]}}]},
+    "byMonth": {"rows": [{"year": 2004, "month": 2, "amount": 340}], "steps": [{"filter": [["year", "=", "@year"]]}, {"group": {"by": "month", "sum": ["amount"]}}]},
+    "left": {"rows": [{"k": "A", "x": 1}]},
+    "right": {"rows": [{"k": "A", "y": 2}]},
+    "inner": {"join": {"left": "left", "right": "right", "on": {"k": "k"}}},
+    "outer": {"join": {"left": "left", "right": "right", "on": {"k": "k"}, "type": "full"}},
+    "extended": {"rows": [{"amount": 5}], "steps": [{"over": {"amount": 1}}]}
+  },
+  "layout": [
+    {"breadcrumb": ["year", "month"], "root": "All years"},
+    {"form": ["period", "lines", "big", "region", "city"]},
+    {"heading": "Sales {year}", "note": "the title follows the year"},
+    {"text": "Pick a year", "when": {"year": "unset"}},
+    {"widget": "Table", "data": "byYear", "when": {"year": "unset"}, "drill": {"set": {"year": "year"}, "clear": ["month"]}},
+    {"widget": "google.ColumnChart", "data": "byMonth", "when": {"year": "set", "month": "unset"}, "drill": {"set": {"month": "month"}},
+      "columns": {"month": {"type": "string"}, "amount": {"type": "number"}}},
+    {"export": ["csv", "xlsx"], "data": "sales", "when": {"year": [2003, 2004]}},
+    {"widget": "Table", "data": "sales", "columns": {"line": {"label": "Line"}, "amount": {"label": "Amount", "type": "number", "format": "number(value, 0)"}}},
+    {"widget": "Table", "data": "outer"},
+    {"widget": "Table", "data": "inner"},
+    {"widget": "Table", "data": "extended"},
+    {"extension": "banner", "text": "made with every feature"}
+  ]
+}

@@ -134,3 +134,19 @@ $v = $report->getSpecParams()->values();
 check("case: choices from data, also in a dependent list", $v["country"] === "FR" && $v["city"] === array("Paris", "Lyon"), json_encode($v));
 $report->run();
 check("case: the data filter uses the choice's spelling", array_column($report->dataStore("cities")->data(), "city") === array("Paris", "Lyon"));
+
+// A note is a text everywhere: inputs and every kind of layout node
+$noteBase = array("params" => array("y" => array("type" => "integer", "label" => "Y", "default" => 1)), "data" => array("t" => array("rows" => array(array("a" => 1)))),
+    "layout" => array(array("widget" => "Table", "data" => "t")));
+check("note: a number on an input is rejected", hasError(errorsFor(mutate($noteBase, "params.y.note", 5)), "params.y.note", "text"));
+foreach (array("widget" => array("widget" => "Table", "data" => "t"), "heading" => array("heading" => "H"), "text" => array("text" => "T"),
+    "form" => array("form" => array("y")), "export" => array("export" => array("csv"), "data" => "t"), "breadcrumb" => array("breadcrumb" => array("y"))) as $kind => $node) {
+    check("note: a number on a $kind node is rejected", hasError(errorsFor(mutate($noteBase, "layout.0", $node + array("note" => 5))), "layout[0].note", "text"),
+        implode(" | ", errorsFor(mutate($noteBase, "layout.0", $node + array("note" => 5)))));
+}
+
+// The fixture using every feature (also checked against schema/report-spec.schema.json) stays valid
+$allFeatures = json_decode(file_get_contents(__DIR__ . "/fixtures/all-features.json"), true);
+$registered = array("extensions" => array("steps" => array("over" => function ($s) { return new \koolreport\processes\Filter(array()); }),
+    "layout" => array("banner" => function () { return ""; })));
+check("fixtures/all-features.json is valid", errorsFor($allFeatures, $registered) === array(), implode(" | ", errorsFor($allFeatures, $registered)));

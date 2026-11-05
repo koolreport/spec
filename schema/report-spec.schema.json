@@ -219,6 +219,7 @@
       "description": "\":name\" => literal value, or a param reference: \"@param\", \"@range.start\" / \"@range.end\" for a dateRange, \"@param.all\" (1 or 0) for a param with allowAll"
     },
     "steps": {
+      "description": "The steps, applied in order; each is an object with one step key and an optional \"note\". The reviewed steps are described below. Any other name is allowed here because steps registered in PHP (options \"extensions\") have their own names: koolreport/spec's validator checks that a name is built in or registered.",
       "type": "array",
       "items": {
         "type": "object",

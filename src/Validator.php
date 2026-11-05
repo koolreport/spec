@@ -213,6 +213,9 @@ class Validator
                 $this->checkWhen("layout[$i].when", $node["when"]);
                 unset($node["when"]);
             }
+            if (is_array($node) && isset($node["note"]) && !is_string($node["note"])) {
+                $this->error("layout[$i].note", "must be a text");
+            }
             if (is_array($node) && array_key_exists("form", $node)) {
                 $this->checkForm("layout[$i]", $node, $inForm);
             } elseif (is_array($node) && array_key_exists("breadcrumb", $node)) {
@@ -328,6 +331,9 @@ class Validator
             }
             if (isset($def["label"]) && !is_string($def["label"])) {
                 $this->error("$path.label", "must be a string");
+            }
+            if (isset($def["note"]) && !is_string($def["note"])) {
+                $this->error("$path.note", "must be a text");
             }
             if (isset($def["allowAll"]) && !is_bool($def["allowAll"])) {
                 $this->error("$path.allowAll", "must be true or false");
