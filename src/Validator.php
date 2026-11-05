@@ -13,7 +13,6 @@
 
 namespace koolreport\spec;
 
-use koolreport\core\Utility;
 
 class Validator
 {
@@ -248,7 +247,7 @@ class Validator
             }
             // a store that also feeds a join or a param's choices is not guarded by the layout
             foreach ($data as $def) {
-                if (isset($def["join"]) && is_array($def["join"]) && in_array($store, array(Utility::get($def["join"], "left"), Utility::get($def["join"], "right")), true)) {
+                if (isset($def["join"]) && is_array($def["join"]) && in_array($store, array(isset($def["join"]["left"]) ? $def["join"]["left"] : null, isset($def["join"]["right"]) ? $def["join"]["right"] : null), true)) {
                     $guarded = false;
                 }
             }

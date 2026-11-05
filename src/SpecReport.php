@@ -178,6 +178,18 @@ class SpecReport extends \koolreport\KoolReport
         return $this->specParams;
     }
 
+    /**
+     * The report's inputs as JSON Schema, for an assistant that turns a person's words ("France, last
+     * quarter") into the URL values: names, types, labels, notes, choices (also those from data, for the
+     * values in effect), defaults, limits, and the values in effect. The report still checks every value.
+     *
+     * @return array JSON Schema (draft 2020-12), ready for json_encode
+     */
+    public function describeInputs()
+    {
+        return Params::schema($this->spec, $this->specParams);
+    }
+
     protected function settings()
     {
         $sources = Utility::get($this->specOptions, "dataSources", array());

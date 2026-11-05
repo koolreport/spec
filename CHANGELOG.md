@@ -26,6 +26,12 @@
 7. Laravel: eject with `--framework=laravel` (option `"framework"`) writes the report under `App\Reports` with
    `koolreport\laravel\Friendship`, a controller, a Blade view and the route; app connections are not copied into the
    class. Checked in a Laravel 13 app: same data as the spec report for every example, exports and drill work.
+8. Inputs for assistants: `SpecReport::describeInputs()` and `Params::schema()` give the inputs as JSON Schema
+   (labels, types, choices also from data, defaults, limits, the values in effect, a URL example per input);
+   every value the schema offers is one the report accepts (tested). For the MCP tools `koolreport_spec_inputs`,
+   `koolreport_spec_explain` and `koolreport_spec_eject`. The validator no longer needs koolreport/core loaded.
+9. A choice given in another letter case is taken when exactly one choice matches (`?status[]=on+hold` is
+   "On Hold"; `ALL` is All); the choice's own spelling is used. An exact match wins; several matches are refused.
 
 ## Version 0.2.0
 1. Params as the report's inputs: types `dateRange` and `date` with relative dates (`last 12 months`,

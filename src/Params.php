@@ -78,7 +78,7 @@ class Params
             // No default: string params start empty, others need a value
             return array($type === "string" || $type === "list", $this->emptyValue($def), false);
         }
-        if ($allowAll && ($value === "all" || $value === "" || $value === array() || $value === array("all"))) {
+        if ($allowAll && (static::isAllWord($value) || $value === "" || $value === array() || (is_array($value) && count($value) === 1 && static::isAllWord(reset($value))))) {
             return array(true, null, true);
         }
         if ($type === "list") {
@@ -119,13 +119,15 @@ class Params
         $options = isset($def["options"]) && is_array($def["options"]) && !isset($def["options"]["data"]) ? $def["options"] : null;
         if ($options !== null) {
             // Literal options: the value must be one of them (compared as text, as a URL gives it)
+            $values = array();
             foreach ($options as $option) {
                 $optionValue = is_array($option) ? (isset($option["value"]) ? $option["value"] : null) : $option;
-                if (!is_array($optionValue) && (string)$optionValue === (string)(is_bool($value) ? (int)$value : $value)) {
-                    return array(true, $optionValue);
+                if (!is_array($optionValue)) {
+                    $values[] = $optionValue;
                 }
             }
-            return array(false, null);
+            $at = static::matchChoice(is_bool($value) ? (int)$value : $value, array_map("strval", $values));
+            return $at === null ? array(false, null) : array(true, $values[$at]);
         }
         switch ($type) {
         case "integer":
@@ -195,6 +197,44 @@ class Params
         return true;
     }
 
+    /**
+     * Which choice a value names: the one equal to it, else the only one equal to it ignoring case
+     * ("on hold" for "On Hold"); null when none, or when several differ only in case
+     *
+     * @param mixed $value   The value, as the request gives it
+     * @param array $choices The choices, as text
+     *
+     * @return int|null The index of the choice
+     */
+    protected static function matchChoice($value, $choices)
+    {
+        if (!is_scalar($value)) {
+            return null;
+        }
+        $at = array_search((string)$value, $choices, true);
+        if ($at !== false) {
+            return $at;
+        }
+        $lower = static::lower((string)$value);
+        $found = array();
+        foreach ($choices as $i => $choice) {
+            if (static::lower($choice) === $lower) {
+                $found[] = $i;
+            }
+        }
+        return count($found) === 1 ? $found[0] : null;
+    }
+
+    protected static function lower($text)
+    {
+        return function_exists("mb_strtolower") ? mb_strtolower($text, "UTF-8") : strtolower($text);
+    }
+
+    protected static function isAllWord($value)
+    {
+        return is_string($value) && strtolower(trim($value)) === "all";
+    }
+
     protected function emptyValue($def)
     {
         $type = isset($def["type"]) ? $def["type"] : "string";
@@ -227,17 +267,22 @@ class Params
         if ($this->isAll($name)) {
             return;
         }
-        $pick = function ($value) use ($typed, $def) {
+        $keys = array_map("strval", array_keys($typed));
+        $one = function ($v) use ($typed, $keys) {
+            $at = is_array($v) ? null : static::matchChoice($v, $keys);
+            return $at === null ? null : $typed[$keys[$at]][0];
+        };
+        $pick = function ($value) use ($one, $def) {
             if (isset($def["type"]) && $def["type"] === "list") {
                 $kept = array();
                 foreach ((array)$value as $v) {
-                    if (!is_array($v) && isset($typed[(string)$v])) {
-                        $kept[] = $typed[(string)$v][0];
+                    if (($match = $one($v)) !== null) {
+                        $kept[] = $match;
                     }
                 }
                 return $kept ? $kept : null;
             }
-            return $value !== null && !is_array($value) && isset($typed[(string)$value]) ? $typed[(string)$value][0] : null;
+            return $value === null ? null : $one($value);
         };
         $value = $pick($this->values[$name]);
         if ($value === null && isset($def["default"]) && $def["default"] !== "all") {
@@ -324,6 +369,179 @@ class Params
     public function today()
     {
         return $this->today;
+    }
+
+    /**
+     * The inputs as JSON Schema, for an assistant that fills them in from a person's words
+     * (SpecReport::describeInputs(), the MCP tool koolreport_spec_inputs). From the spec alone, choices
+     * taken from data are named by their source; with a report's params they are listed, and the values
+     * in effect are given. The report checks every value as always: the schema only says what is valid.
+     *
+     * @param array       $spec   The spec
+     * @param Params|null $params The params of a report built from the spec, or null
+     *
+     * @return array JSON Schema (draft 2020-12); "x-koolreport" holds what JSON Schema cannot say
+     */
+    public static function schema($spec, $params = null)
+    {
+        $defs = isset($spec["params"]) && is_array($spec["params"]) ? $spec["params"] : array();
+        $properties = array();
+        foreach ($defs as $name => $def) {
+            $properties[$name] = static::inputSchema($name, is_array($def) ? $def : array(), $params);
+        }
+        $schema = array("\$schema" => "https://json-schema.org/draft/2020-12/schema");
+        if (isset($spec["title"]) && is_string($spec["title"])) {
+            $schema["title"] = $spec["title"];
+        }
+        $purpose = isset($spec["about"]["purpose"]) && is_string($spec["about"]["purpose"]) ? rtrim($spec["about"]["purpose"]) : "";
+        $purpose = $purpose === "" ? "" : $purpose . (preg_match('/[.!?]$/', $purpose) ? " " : ". ");
+        $schema["description"] = $purpose . "The report reads these inputs from its URL query string; an input left out takes its"
+            . " default, and a value that is not valid is replaced by the default with a notice on the page. Lists: name[]=a&name[]=b."
+            . " Date ranges: name=START..END (dates as YYYY-MM-DD) or a relative period such as \"last quarter\"."
+            . " An input that allows All takes the value all. Inputs whose choices depend on another input go in the same URL"
+            . " as that input. Each input's description ends with an example of how it is written in the URL.";
+        $schema["type"] = "object";
+        $schema["properties"] = $properties ? $properties : new \stdClass();
+        $schema["additionalProperties"] = false;
+        return $schema;
+    }
+
+    protected static function inputSchema($name, $def, $params)
+    {
+        $type = isset($def["type"]) ? $def["type"] : "string";
+        $notes = isset($def["note"]) && is_string($def["note"]) ? array($def["note"]) : array();
+        $x = array("type" => $type);
+
+        // One value (for a list: one item)
+        switch ($type) {
+        case "integer":
+        case "number":
+            $value = array("type" => $type);
+            foreach (array("min" => "minimum", "max" => "maximum") as $key => $keyword) {
+                if (isset($def[$key]) && is_numeric($def[$key])) {
+                    $value[$keyword] = $def[$key] + 0;
+                }
+            }
+            break;
+        case "boolean":
+            $value = array("type" => "boolean");
+            $notes[] = "In the URL: 1 or 0 (true/false, yes/no and on/off also work).";
+            break;
+        case "date":
+            $value = array("type" => "string", "examples" => array("2024-03-31", "yesterday", "3 days ago", "end of last month"));
+            $notes[] = "A day as YYYY-MM-DD, or relative: today, yesterday, N days/weeks/months/years ago, start or end of a period (\"end of last month\").";
+            break;
+        case "dateRange":
+            $day = array("type" => "string", "format" => "date");
+            $value = array("oneOf" => array(
+                array("type" => "string", "examples" => array("2024-01-01..2024-03-31", "last quarter", "last 12 months", "year to date")),
+                array("type" => "object", "properties" => array("start" => $day, "end" => $day), "required" => array("start", "end")),
+            ));
+            $notes[] = "START..END with both days included, or a relative period: current|last|next day/week/month/quarter/year,"
+                . " last|next N days/weeks/months/quarters/years, year|quarter|month|week to date; or one day.";
+            break;
+        default:
+            $value = array("type" => "string");
+        }
+        foreach (array("min", "max") as $key) {
+            if (in_array($type, array("date", "dateRange"), true) && isset($def[$key])) {
+                $x[$key] = $def[$key];
+            }
+        }
+
+        // Choices: listed from the spec's options or the report's data; else named by their source
+        $choices = null;
+        if ($params !== null && array_key_exists($name, $params->defs())) {
+            $choices = $params->choices($name);
+        } elseif (!isset($def["options"]["data"])) {
+            $only = new static(array($name => $def));
+            $choices = $only->choices($name);
+        }
+        if (isset($def["options"]["data"]) && is_string($def["options"]["data"])) {
+            $x["choicesFrom"] = $def["options"]["data"] . (isset($def["options"]["value"]) && is_string($def["options"]["value"]) ? "." . $def["options"]["value"] : "");
+            if ($choices === null) {
+                $notes[] = "Its choices come from the data ({$x["choicesFrom"]}); a running report lists them (SpecReport::describeInputs()).";
+            }
+        }
+        if ($choices !== null) {
+            $base = $value;
+            $value = array("oneOf" => array());
+            foreach ($choices as $choice) {
+                $value["oneOf"][] = array("const" => $choice[0], "title" => $choice[1]);
+            }
+            if (!$value["oneOf"]) {
+                $value = $base;
+                $notes[] = "It has no choices for the values in effect.";
+            }
+        }
+        if (!empty($def["dependsOn"])) {
+            $x["dependsOn"] = array_values((array)$def["dependsOn"]);
+            $notes[] = "Its choices depend on " . implode(", ", $x["dependsOn"]) . ($params !== null ? "; they are listed for the values in effect." : ".");
+        }
+
+        $schema = array("title" => isset($def["label"]) && is_string($def["label"]) ? $def["label"] : $name);
+        $schema += $type === "list" ? array("type" => "array", "items" => $value, "uniqueItems" => true) : $value;
+        if (!empty($def["allowAll"])) {
+            $x["allowAll"] = true;
+            $all = array("const" => "all", "title" => "All");
+            if (isset($schema["oneOf"])) {
+                $schema["oneOf"][] = $all;
+            } else {
+                $schema = array("title" => $schema["title"], "anyOf" => array(array_diff_key($schema, array("title" => 1)), $all));
+            }
+        }
+        if (array_key_exists("default", $def)) {
+            $schema["default"] = $def["default"];
+        }
+        if ($params !== null && array_key_exists($name, $params->defs())) {
+            $values = $params->values();
+            $x["value"] = $params->isAll($name) ? "all" : $values[$name];
+        }
+        // How it is written in the URL, with real choices or the default: assistants copy examples
+        $x["url"] = static::urlExample($name, $type, $def, $choices);
+        if ($choices) {
+            $notes[] = "Use a choice's value as listed (another letter case is accepted when only one choice matches).";
+        }
+        $notes[] = "In the URL: " . $x["url"] . ".";
+        $schema["description"] = implode(" ", $notes);
+        $schema["x-koolreport"] = $x;
+        return $schema;
+    }
+
+    protected static function urlExample($name, $type, $def, $choices)
+    {
+        $default = isset($def["default"]) && $def["default"] !== "all" ? $def["default"] : null;
+        $pick = array();
+        foreach ((array)$choices as $choice) {
+            if (count($pick) < 2 && !is_array($choice[0])) {
+                $pick[] = is_bool($choice[0]) ? (int)$choice[0] : $choice[0];
+            }
+        }
+        $q = function ($value) use ($name) {
+            return $name . "=" . str_replace(array("%20", "%2F"), array("+", "/"), rawurlencode((string)$value));
+        };
+        switch ($type) {
+        case "list":
+            $items = $pick ? $pick : array("a", "b");
+            $example = implode("&", array_map(function ($v) use ($name) { return $name . "[]=" . str_replace("%20", "+", rawurlencode((string)$v)); }, $items));
+            break;
+        case "dateRange":
+            $example = $q(is_string($default) && strpos($default, "..") !== false ? $default : "2024-01-01..2024-03-31") . " or " . $q("last quarter");
+            break;
+        case "date":
+            $example = $q(is_string($default) ? $default : "2024-03-31");
+            break;
+        case "boolean":
+            $example = $q(1) . " or " . $q(0);
+            break;
+        case "integer":
+        case "number":
+            $example = $q($pick ? $pick[0] : (is_numeric($default) ? $default : (isset($def["min"]) && is_numeric($def["min"]) ? $def["min"] : 10)));
+            break;
+        default:
+            $example = $q($pick ? $pick[0] : (is_string($default) && $default !== "" ? $default : "text"));
+        }
+        return !empty($def["allowAll"]) ? "$example, or $name=all" : $example;
     }
 
     /**

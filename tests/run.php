@@ -148,5 +148,8 @@ require __DIR__ . "/drill.php";
 // Export: links, CSV, Excel, only what the page offers, ejected.
 require __DIR__ . "/export.php";
 
+// The inputs as JSON Schema, for assistants.
+require __DIR__ . "/inputs.php";
+
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

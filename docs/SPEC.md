@@ -155,6 +155,10 @@ condition so All works:
 **Request values** are checked against the type, `options` and `min`/`max`. An invalid value is replaced by the
 default, and the page says so. Values reach SQL only as bound values, never as SQL text.
 
+A value for an input with choices must be one of them. Another letter case is accepted when exactly one
+choice matches (`?country=france` is France, `ALL` is All); the choice's own spelling is then used, in queries
+too. A value that is not valid is replaced by the default, with a notice on the page.
+
 ## Input form
 
 Every param with a `label` gets a control, in one form at the top of the report:
@@ -357,6 +361,39 @@ option `"framework" => "laravel"`, with `"namespace"`, default `App\Reports`) wr
 in the class unless their settings name a `class`, such as a CSV file) and its view, a controller
 `app/Http/Controllers/SalesReportController.php` (downloads with `response()->download()` / `response()`), a Blade view
 `resources/views/reports/sales-report.blade.php`, and prints the route to add to `routes/web.php`.
+
+## Inputs for assistants
+
+A person can ask their assistant for "France, last quarter" instead of filling in the form. The assistant needs
+to know the report's inputs, and `SpecReport::describeInputs()` gives them as JSON Schema (draft 2020-12):
+
+```php
+$report = new \koolreport\spec\SpecReport("orders.json", array("dataSources" => $sources, "params" => $_GET));
+header("Content-Type: application/json");
+echo json_encode($report->describeInputs());
+```
+
+For each input: its label (`title`), type, `note`, the choices with their labels (also those taken from data, for
+the values in effect: a city list follows the chosen country), the default, limits, and under `x-koolreport` the
+value in effect, `dependsOn`, where data choices come from, and an example of how the input is written in the
+URL (`status[]=Shipped&status[]=Resolved, or status=all`; `period=2024-01-01..2024-03-31 or period=last+quarter`).
+The assistant builds the URL; the report checks every value as it always does (an invalid value falls back to
+the default with a notice), so the schema adds no way in that the form does not have.
+
+`Params::schema($spec)` gives the same from the spec alone (choices from data are then named by their source,
+not listed); the MCP tool `koolreport_spec_inputs` returns it.
+
+Measured (`ai-eval/bin/inputs-eval.php`, Haiku, requests such as "shipped or resolved orders in January 2004"
+on four reports): with the schema 45 of 48 answers over three runs became the URL values meant; with only the
+input names, 7 of 16.
+
+## With an assistant (MCP)
+
+The koolreport/mcp server gives assistants these tools for specs: `koolreport_check_spec` (every problem with
+its path), `koolreport_spec_explain` (the explanation above, to show the person before they rely on the numbers),
+`koolreport_spec_inputs` (the inputs as JSON Schema), `koolreport_spec_eject` (the spec as KoolReport PHP, also
+for Laravel), and the prompt `koolreport_plan_report`: from a request it asks only what a spec cannot default
+(measure, grain, scope, comparison, audience) and records the answers in `about`.
 
 ## Errors
 
