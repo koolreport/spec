@@ -203,6 +203,8 @@ Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName`
   Column settings: `label`, `type`, `prefix`, `suffix`, `decimals`, `footer` (`sum` `avg` `min` `max` `count`,
   with `"showFooter": true` on the widget), `footerText`, and `format`: an expression where `value` is the
   cell (e.g. `"'$' & number(value, 2)"`). `formatValue` is not accepted in a spec.
+- A total row: a column `footer` on a Table, not SQL `WITH ROLLUP` (MySQL and MariaDB refuse `WITH ROLLUP`
+  together with `ORDER BY`).
 - `Card`: `{"widget": "Card", "data": "totals", "title": "Revenue", "value": "revenue", "baseValue": "lastYear"}`.
   `value` and `baseValue` name columns of the store; the first row is shown.
 
