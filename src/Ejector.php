@@ -102,34 +102,35 @@ class Ejector
             }
             foreach ((array)$node["export"] as $format) {
                 foreach ((array)$node["data"] as $store) {
-                    $offers[$format][$store] = $this->exportColumns($store);
+                    $offers[$format][$store] = SpecReport::exportColumnsOf($this->layout(), $store);
                 }
             }
         }
         return $offers;
     }
 
-    protected function exportColumns($store)
-    {
-        foreach ($this->layout() as $node) {
-            if (isset($node["widget"], $node["data"], $node["columns"]) && $node["data"] === $store && is_array($node["columns"])) {
-                $columns = array();
-                foreach ($node["columns"] as $key => $settings) {
-                    if (is_int($key)) {
-                        $key = $settings;
-                        $settings = array();
-                    }
-                    $columns[$key] = is_array($settings) && isset($settings["label"]) ? $settings["label"] : $key;
-                }
-                return $columns;
-            }
-        }
-        return null;
-    }
-
     /**
      * Laravel: the controller (the report, downloads as responses) and its Blade view
      */
+    /**
+     * The downloads index.php or the Laravel controller serves: format => stores, and the Excel columns
+     * (store => column => array("label" => ...)) of stores shown with their own columns
+     */
+    protected function downloads($exports)
+    {
+        $offers = array();
+        $columns = array();
+        foreach ($exports as $format => $stores) {
+            $offers[$format] = array_keys($stores);
+        }
+        foreach (isset($exports["xlsx"]) ? $exports["xlsx"] : array() as $store => $cols) {
+            foreach ($cols !== null ? $cols : array() as $key => $label) {
+                $columns[$store][$key] = array("label" => $label);
+            }
+        }
+        return array($offers, $columns);
+    }
+
     protected function laravelController($kebab)
     {
         $class = $this->class;
@@ -139,10 +140,7 @@ class Ejector
             . "        \$report = new $class();\n        \$report->run();\n";
         $exports = $this->exports();
         if ($exports) {
-            $offers = array();
-            foreach ($exports as $format => $stores) {
-                $offers[$format] = array_keys($stores);
-            }
+            list($offers, $columns) = $this->downloads($exports);
             $out .= "\n        // Download links (?__export=csv&__export_data=store): only what the page offers\n"
                 . "        \$offers = " . $this->export($offers, 2) . ";\n"
                 . "        \$format = request()->query(\"__export\");\n"
@@ -150,14 +148,6 @@ class Ejector
                 . "        if (is_string(\$format) && isset(\$offers[\$format]) && in_array(\$store, \$offers[\$format], true)) {\n"
                 . "            \$name = \$store . \"-\" . date(\"Y-m-d\");\n";
             if (isset($exports["xlsx"])) {
-                $columns = array();
-                foreach ($exports["xlsx"] as $store => $cols) {
-                    if ($cols !== null) {
-                        foreach ($cols as $key => $label) {
-                            $columns[$store][$key] = array("label" => $label);
-                        }
-                    }
-                }
                 $out .= "            if (\$format === \"xlsx\") {\n"
                     . "                \$columns = " . $this->export($columns, 4) . ";\n"
                     . "                \$path = sys_get_temp_dir() . \"/\" . uniqid(\"report\", true) . \".xlsx\";\n"
@@ -176,7 +166,7 @@ class Ejector
 
     protected function laravelBlade()
     {
-        $title = isset($this->spec["title"]) ? $this->plainTitle($this->spec["title"]) : $this->class;
+        $title = isset($this->spec["title"]) ? $this->explainer->placeholders($this->spec["title"]) : $this->class;
         return "<!DOCTYPE html>\n<html lang=\"{{ str_replace('_', '-', app()->getLocale()) }}\">\n<head>\n    <meta charset=\"utf-8\">\n"
             . "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <title>" . htmlspecialchars($title) . "</title>\n</head>\n<body>\n"
             . "{!! \$report->render(true) !!}\n</body>\n</html>\n";
@@ -189,24 +179,13 @@ class Ejector
             . "\$report = new $class();\n\$report->run();\n";
         $exports = $this->exports();
         if ($exports) {
-            $offers = array();
-            foreach ($exports as $format => $stores) {
-                $offers[$format] = array_keys($stores);
-            }
+            list($offers, $columns) = $this->downloads($exports);
             $out .= "\n// Download links (?__export=csv&__export_data=store): only what the page offers\n"
                 . "\$offers = " . $this->export($offers) . ";\n"
                 . "\$format = isset(\$_GET[\"__export\"]) ? \$_GET[\"__export\"] : null;\n"
                 . "\$store = isset(\$_GET[\"__export_data\"]) ? \$_GET[\"__export_data\"] : null;\n"
                 . "if (is_string(\$format) && isset(\$offers[\$format]) && in_array(\$store, \$offers[\$format], true)) {\n";
             if (isset($exports["xlsx"])) {
-                $columns = array();
-                foreach ($exports["xlsx"] as $store => $cols) {
-                    if ($cols !== null) {
-                        foreach ($cols as $key => $label) {
-                            $columns[$store][$key] = array("label" => $label);
-                        }
-                    }
-                }
                 $out .= "    if (\$format === \"xlsx\") {\n"
                     . "        \$columns = " . $this->export($columns, 2) . ";\n"
                     . "        \$settings = isset(\$columns[\$store]) ? array(\"columns\" => \$columns[\$store]) : array();\n"
@@ -229,7 +208,7 @@ class Ejector
     {
         $spec = $this->spec;
         $about = isset($spec["about"]) && is_array($spec["about"]) ? $spec["about"] : array();
-        $doc = array((isset($spec["title"]) ? $this->plainTitle($spec["title"]) : $this->class) . ".");
+        $doc = array((isset($spec["title"]) ? $this->explainer->placeholders($spec["title"]) : $this->class) . ".");
         foreach (array("purpose" => "Purpose", "request" => "Requested") as $key => $label) {
             if (isset($about[$key])) {
                 $doc[] = "$label: " . $about[$key];
@@ -295,7 +274,7 @@ class Ejector
     {
         $lines = array();
         foreach ($this->defs as $name => $def) {
-            $type = isset($def["type"]) ? $def["type"] : "string";
+            $type = Params::typeOf($def);
             $value = $this->params->values();
             $value = $value[$name];
             $comment = "";
@@ -306,7 +285,8 @@ class Ejector
                 $value = array($value["start"], $value["end"]);
             }
             $default = isset($def["default"]) ? $def["default"] : null;
-            if (is_string($default) && in_array($type, array("date", "dateRange"), true) && !RelativeDate::isDate($default) && strpos($default, "..") === false) {
+            if (is_string($default) && in_array($type, array("date", "dateRange"), true) && !RelativeDate::isDate($default) && strpos($default, "..") === false
+                && !$this->params->isAll($name)) {
                 $comment = " // \"$default\" in the spec, as of " . date("Y-m-d");
             }
             if (isset($def["note"])) {
@@ -414,7 +394,7 @@ class Ejector
      */
     protected function typedParam($name, $def)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         $v = "\$this->params[" . $this->export($name) . "]";
         switch ($type) {
         case "integer":
@@ -429,7 +409,9 @@ class Ejector
         case "date":
             return "substr((string)$v, 0, 10)";
         case "dateRange":
-            return "array(substr((string)" . $v . "[0], 0, 10), substr((string)" . $v . "[1], 0, 10))";
+            $range = "array(substr((string)" . $v . "[0], 0, 10), substr((string)" . $v . "[1], 0, 10))";
+            // All (or nothing chosen) is an empty array, so the filters on it are left out
+            return !empty($def["allowAll"]) ? "is_array($v) && count($v) === 2 ? $range : array()" : $range;
         }
         return !empty($def["allowAll"]) ? "($v === \"all\") ? \"\" : (string)$v" : "(string)$v";
     }
@@ -445,7 +427,7 @@ class Ejector
         }
         $def = $this->defs[$ref[0]];
         $var = "\$" . $this->varName($ref[0]);
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         switch ($ref[1]) {
         case "start":
             return "{$var}[0]";
@@ -519,22 +501,39 @@ class Ejector
             $fixed = array();
             $optional = array();
             foreach ($p as $c) {
-                $ref = isset($c[2]) ? Params::reference($c[2]) : null;
-                if ($ref === null) {
+                // a condition on an input set to All or left empty is left out
+                $tests = array();
+                $range = null;
+                $refs = 0;
+                foreach (array(2, 3) as $at) {
+                    $ref = isset($c[$at]) ? Params::reference($c[$at]) : null;
+                    if ($ref === null) {
+                        continue;
+                    }
+                    $refs++;
+                    $def = $this->defs[$ref[0]];
+                    $type = Params::typeOf($def);
+                    $var = "\$" . $this->varName($ref[0]);
+                    if ($type === "list" || ($type === "dateRange" && !empty($def["allowAll"]))) {
+                        $tests[] = $var;
+                    } elseif ($type !== "dateRange") {
+                        $tests[] = "$var !== \"\" && $var !== null";
+                    }
+                    if ($ref[1] === null && $type === "dateRange") {
+                        $range = $var;
+                    }
+                }
+                if ($refs === 0) {
                     $fixed[] = $this->export($c);
                     continue;
                 }
-                $type = isset($this->defs[$ref[0]]["type"]) ? $this->defs[$ref[0]]["type"] : "string";
-                $var = "\$" . $this->varName($ref[0]);
-                if ($ref[1] === null && $type === "dateRange") {
-                    $cond = "array(" . $this->export($c[0]) . ", \"" . ($c[1] === "notBetween" ? "notBetweenInclusive" : "betweenInclusive") . "\", {$var}[0], {$var}[1] . \" 23:59:59\")";
+                if ($range !== null) {
+                    $cond = "array(" . $this->export($c[0]) . ", \"" . ($c[1] === "notBetween" ? "notBetweenInclusive" : "betweenInclusive") . "\", {$range}[0], {$range}[1] . \" 23:59:59\")";
                 } else {
                     $cond = "array(" . $this->export($c[0]) . ", " . $this->export($c[1]) . ", " . $this->refCode($c[2], false)
                         . (isset($c[3]) ? ", " . $this->refCode($c[3], false) : "") . ")";
                 }
-                // a condition on an input set to All or left empty is left out
-                $empty = $type === "list" ? "$var" : ($type === "dateRange" ? "true" : "$var !== \"\" && $var !== null");
-                $optional[] = array($empty, $cond);
+                $optional[] = array($tests ? implode(" && ", $tests) : "true", $cond);
             }
             if (!$optional) {
                 return "\n            ->pipe(new $class(array(" . implode(", ", $fixed) . ")))$note";
@@ -554,29 +553,10 @@ class Ejector
                 $lines[] = "                " . $this->export($column) . " => " . $this->closureFor($expression, "row") . ", // $expression";
             }
             return "\n            ->pipe(new $class(array(\n" . implode("\n", $lines) . "\n            )))$note";
-        case "group":
-            $settings = array();
-            foreach ($p as $key => $columns) {
-                $settings[$key] = is_array($columns) ? implode(",", $columns) : $columns;
-            }
-            return "\n            ->pipe(new $class(" . $this->export($settings) . "))$note";
-        case "only":
-        case "remove":
-            return "\n            ->pipe(new $class(" . $this->export(array_values($p)) . "))$note";
-        case "pivot":
-            $dimensions = array();
-            foreach (array("rows" => "row", "columns" => "column") as $from => $to) {
-                if (isset($p[$from])) {
-                    $dimensions[$to] = is_array($p[$from]) ? implode(",", $p[$from]) : $p[$from];
-                }
-            }
-            $aggregates = array();
-            foreach ($p["aggregates"] as $op => $columns) {
-                $aggregates[$op] = is_array($columns) ? implode(",", $columns) : $columns;
-            }
-            return "\n            ->pipe(new $class(" . $this->export(array("dimensions" => $dimensions, "aggregates" => $aggregates), 3) . "))$note";
         }
-        return "\n            ->pipe(new $class(" . $this->export($p, 3) . "))$note";
+        // group, only and remove fit on one line
+        $level = in_array($name, array("group", "only", "remove"), true) ? 0 : 3;
+        return "\n            ->pipe(new $class(" . $this->export(Registry::stepSettings($name, $p), $level) . "))$note";
     }
 
     // ---------------------------------------------------------------- expressions
@@ -727,7 +707,7 @@ class Ejector
             $out .= "<h1><?php echo htmlspecialchars(" . $this->textCode($spec["title"]) . "); ?></h1>\n";
         }
         if (isset($spec["about"]) && is_array($spec["about"])) {
-            $out .= $this->aboutHtml($spec["about"]);
+            $out .= SpecReport::aboutHtml($spec["about"]);
         }
         $placed = false;
         foreach ($this->layout() as $node) {
@@ -792,12 +772,10 @@ class Ejector
                 . "        \$returned = \$section(\$this, \$node);\n        return ob_get_clean() . (is_string(\$returned) ? \$returned : \"\");\n    }\n";
             $out .= "<?php echo \$this->$method(" . $this->export($node, 1) . "); ?>\n";
         } elseif (isset($node["export"])) {
-            $names = array("csv" => "CSV", "xlsx" => "Excel");
             $links = array();
-            $stores = (array)$node["data"];
-            foreach ($stores as $store) {
+            foreach ((array)$node["data"] as $store) {
                 foreach ((array)$node["export"] as $format) {
-                    $text = isset($node["label"]) ? $node["label"] . " (" . $names[$format] . ")" : "Download " . (count($stores) > 1 ? "$store " : "") . "(" . $names[$format] . ")";
+                    $text = SpecReport::downloadText($node, $format, $store);
                     $links[] = "<a href=\"?<?php echo htmlspecialchars(http_build_query(array_merge(\$_GET, " . $this->export(array("__export" => $format, "__export_data" => $store)) . "))); ?>\">"
                         . htmlspecialchars($text) . "</a>";
                 }
@@ -907,7 +885,7 @@ class Ejector
         $out = "<form method=\"get\">\n";
         foreach ($names as $name) {
             $def = $this->defs[$name];
-            $type = isset($def["type"]) ? $def["type"] : "string";
+            $type = Params::typeOf($def);
             $label = isset($def["label"]) ? $def["label"] : $name;
             $settings = array("name" => $name);
             $data = null;
@@ -961,32 +939,6 @@ class Ejector
         return $out . "<button type=\"submit\">" . htmlspecialchars($submit) . "</button>\n</form>\n";
     }
 
-    protected function aboutHtml($about)
-    {
-        $out = "<details><summary>About this report</summary>\n";
-        if (isset($about["purpose"])) {
-            $out .= "<p>" . htmlspecialchars($about["purpose"]) . "</p>\n";
-        }
-        if (isset($about["request"])) {
-            $out .= "<p><i>Requested: " . htmlspecialchars($about["request"]) . "</i></p>\n";
-        }
-        if (!empty($about["definitions"])) {
-            $out .= "<dl>";
-            foreach ($about["definitions"] as $term => $meaning) {
-                $out .= "<dt>" . htmlspecialchars($term) . "</dt><dd>" . htmlspecialchars($meaning) . "</dd>";
-            }
-            $out .= "</dl>\n";
-        }
-        if (!empty($about["assumptions"])) {
-            $out .= "<ul>";
-            foreach ($about["assumptions"] as $a) {
-                $out .= "<li>" . htmlspecialchars($a) . "</li>";
-            }
-            $out .= "</ul>\n";
-        }
-        return $out . "</details>\n";
-    }
-
     /**
      * A title or text with {param} as a PHP string expression of the param's value
      */
@@ -1011,7 +963,7 @@ class Ejector
     protected function displayCode($name, $def)
     {
         $v = "\$this->params[" . $this->export($name) . "]";
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         if ($type === "dateRange") {
             return "(substr(" . $v . "[0], 0, 10) . \" – \" . substr(" . $v . "[1], 0, 10))";
         }
@@ -1041,21 +993,10 @@ class Ejector
      */
     protected function orderedStores()
     {
-        $order = array();
         $stores = $this->stores();
-        $visit = function ($store) use (&$visit, &$order, $stores) {
-            if (in_array($store, $order, true) || !isset($stores[$store])) {
-                return;
-            }
-            if (isset($stores[$store]["join"])) {
-                $visit($stores[$store]["join"]["left"]);
-                $visit($stores[$store]["join"]["right"]);
-            }
-            $order[] = $store;
-        };
-        foreach (array_keys($stores) as $store) {
-            $visit($store);
-        }
+        list($order) = Registry::dependencyOrder(array_keys($stores), function ($store) use ($stores) {
+            return isset($stores[$store]["join"]) ? array($stores[$store]["join"]["left"], $stores[$store]["join"]["right"]) : array();
+        });
         return $order;
     }
 
@@ -1076,13 +1017,6 @@ class Ejector
     {
         $name = preg_replace('/[^A-Za-z0-9_]/', "_", $name);
         return preg_match('/^[0-9]/', $name) ? "_$name" : $name;
-    }
-
-    protected function plainTitle($title)
-    {
-        return preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function ($m) {
-            return isset($this->defs[$m[1]]) ? "[" . $this->explainer->inputName($m[1]) . "]" : $m[0];
-        }, $title);
     }
 
     protected function docLines($lines)
@@ -1169,9 +1103,6 @@ class Ejector
             return "array(\n$pad" . implode(",\n$pad", $items) . ",\n" . str_repeat("    ", $level) . ")";
         }
         if (is_string($value)) {
-            if (strpos($value, "\n") !== false) {
-                return "\"" . addcslashes($value, "\\\"\$") . "\"";
-            }
             return "\"" . addcslashes($value, "\\\"\$") . "\"";
         }
         if ($value === null) {

@@ -132,19 +132,9 @@ class SpecReport extends \koolreport\KoolReport
     protected function resolveChoices()
     {
         $defs = Utility::get($this->spec, "params", array());
-        $order = array();
-        $visit = function ($name) use (&$visit, &$order, $defs) {
-            if (in_array($name, $order, true)) {
-                return;
-            }
-            foreach (Utility::get($defs[$name], "dependsOn", array()) as $parent) {
-                $visit($parent);
-            }
-            $order[] = $name;
-        };
-        foreach (array_keys($defs) as $name) {
-            $visit($name);
-        }
+        list($order) = Registry::dependencyOrder(array_keys($defs), function ($name) use ($defs) {
+            return Utility::get($defs[$name], "dependsOn", array());
+        });
         foreach ($order as $name) {
             $options = Utility::get($defs[$name], "options");
             if (!is_array($options) || !isset($options["data"])) {
@@ -224,6 +214,7 @@ class SpecReport extends \koolreport\KoolReport
                 return $nodes[$store];
             }
             $def = $data[$store];
+            $bound = array();   // the values bound into its query, also for the explanation
             if (isset($def["join"])) {
                 $j = $def["join"];
                 $class = Registry::$joins[Utility::get($j, "type", "inner")];
@@ -237,14 +228,15 @@ class SpecReport extends \koolreport\KoolReport
             } else {
                 $node = $this->src($def["source"]);
                 if (isset($def["query"])) {
-                    $node = $node->query($def["query"])->params($this->bindings(Utility::get($def, "params", array())));
+                    $bound = $this->bindings(Utility::get($def, "params", array()));
+                    $node = $node->query($def["query"])->params($bound);
                 }
             }
             $explain = !empty($this->specOptions["explain"]);
             if ($explain) {
                 $counter = new Counter();
                 $node = $node->pipe($counter);
-                $this->lineage[$store] = array("source" => $def, "rows" => $counter, "bound" => $this->boundFor($def), "steps" => array());
+                $this->lineage[$store] = array("source" => $def, "rows" => $counter, "bound" => $bound, "steps" => array());
             }
             foreach (Utility::get($def, "steps", array()) as $step) {
                 $name = Registry::stepName($step);
@@ -263,18 +255,6 @@ class SpecReport extends \koolreport\KoolReport
         foreach (Utility::get($this->specOptions, "__only", array_keys($data)) as $store) {
             $build($store)->pipe($this->dataStore($store));
         }
-    }
-
-    /**
-     * The values bound into a store's query, for the explanation
-     */
-    protected function boundFor($def)
-    {
-        if (isset($def["dataset"]) && isset($this->specOptions["datasets"][$def["dataset"]])) {
-            $ds = $this->specOptions["datasets"][$def["dataset"]];
-            return array_merge(Utility::get($ds, "params", array()), $this->bindings(Utility::get($def, "params", array())));
-        }
-        return isset($def["query"]) ? $this->bindings(Utility::get($def, "params", array())) : array();
     }
 
     /**
@@ -397,25 +377,22 @@ class SpecReport extends \koolreport\KoolReport
     {
         $result = array();
         foreach ($conditions as $condition) {
-            $ref = isset($condition[2]) ? Params::reference($condition[2]) : null;
-            if ($ref === null) {
-                $result[] = $condition;
-                continue;
-            }
-            if ($this->specParams->isUnset($ref[0])) {
-                continue;
-            }
-            $value = $this->specParams->get(substr($condition[2], 1));
-            if (is_array($value) && isset($value["start"])) {
-                // a date range: both ends inclusive, the end through the end of its day
-                $result[] = array($condition[0], $condition[1] === "notBetween" ? "notBetweenInclusive" : "betweenInclusive", $value["start"], $value["end"] . " 23:59:59");
-            } else {
-                $condition[2] = $value;
-                if (isset($condition[3]) && Params::reference($condition[3]) !== null) {
-                    $condition[3] = $this->specParams->get(substr($condition[3], 1));
+            // A condition on an input that is All or empty is left out; each @reference takes the input's value
+            foreach (array(2, 3) as $at) {
+                $ref = isset($condition[$at]) ? Params::reference($condition[$at]) : null;
+                if ($ref !== null) {
+                    if ($this->specParams->isUnset($ref[0])) {
+                        continue 2;
+                    }
+                    $condition[$at] = $this->specParams->get(substr($condition[$at], 1));
                 }
-                $result[] = $condition;
             }
+            if (is_array($condition[2]) && isset($condition[2]["start"])) {
+                // a date range: both ends inclusive, the end through the end of its day
+                $condition = array($condition[0], $condition[1] === "notBetween" ? "notBetweenInclusive" : "betweenInclusive",
+                    $condition[2]["start"], $condition[2]["end"] . " 23:59:59");
+            }
+            $result[] = $condition;
         }
         return $result;
     }
@@ -451,29 +428,8 @@ class SpecReport extends \koolreport\KoolReport
                 $columns[$column] = Expression::compile($expression, $this->specParams, $this->extensions("functions"));
             }
             return new $class($columns);
-        case "group":
-            $settings = array();
-            foreach ($p as $key => $columns) {
-                $settings[$key] = is_array($columns) ? implode(",", $columns) : $columns;
-            }
-            return new $class($settings);
-        case "only":
-        case "remove":
-            return new $class(array_values($p));
-        case "pivot":
-            $dimensions = array();
-            foreach (array("rows" => "row", "columns" => "column") as $from => $to) {
-                if (isset($p[$from])) {
-                    $dimensions[$to] = is_array($p[$from]) ? implode(",", $p[$from]) : $p[$from];
-                }
-            }
-            $aggregates = array();
-            foreach ($p["aggregates"] as $op => $columns) {
-                $aggregates[$op] = is_array($columns) ? implode(",", $columns) : $columns;
-            }
-            return new $class(array("dimensions" => $dimensions, "aggregates" => $aggregates));
         }
-        return new $class($p);
+        return new $class(Registry::stepSettings($name, $p));
     }
 
     /**
@@ -598,23 +554,14 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * The columns of an export, key => label: those of the first shown widget of the store (with
-     * their labels), else every column of the store
+     * The columns of an export, key => label: those of the widget shown with the export node (see
+     * exportColumnsOf()), else every column of the store
      */
     protected function exportColumns($store)
     {
-        foreach (Utility::get($this->spec, "layout", array()) as $node) {
-            if (isset($node["widget"], $node["data"], $node["columns"]) && $node["data"] === $store && is_array($node["columns"]) && $this->visible($node)) {
-                $columns = array();
-                foreach ($node["columns"] as $key => $settings) {
-                    if (is_int($key)) {
-                        $key = $settings;
-                        $settings = array();
-                    }
-                    $columns[$key] = is_array($settings) && isset($settings["label"]) ? $settings["label"] : $key;
-                }
-                return $columns;
-            }
+        $columns = static::exportColumnsOf(Utility::get($this->spec, "layout", array()), $store);
+        if ($columns !== null) {
+            return $columns;
         }
         $columns = array();
         foreach (array_keys(Utility::get($this->dataStore($store)->meta(), "columns", array())) as $key) {
@@ -624,22 +571,95 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
+     * The "about" block as HTML: what the report is for, its terms and assumptions, folded so it does not push the
+     * data down (the page shows it, and an ejected report's view)
+     */
+    public static function aboutHtml($about)
+    {
+        $out = "<details class=\"koolreport-spec-about\"><summary>About this report</summary>\n";
+        if (isset($about["purpose"])) {
+            $out .= "<p>" . htmlspecialchars($about["purpose"]) . "</p>\n";
+        }
+        if (isset($about["request"])) {
+            $out .= "<p><i>Requested: " . htmlspecialchars($about["request"]) . "</i></p>\n";
+        }
+        if (!empty($about["definitions"])) {
+            $out .= "<dl>";
+            foreach ($about["definitions"] as $term => $meaning) {
+                $out .= "<dt>" . htmlspecialchars($term) . "</dt><dd>" . htmlspecialchars($meaning) . "</dd>";
+            }
+            $out .= "</dl>\n";
+        }
+        if (!empty($about["assumptions"])) {
+            $out .= "<ul>";
+            foreach ($about["assumptions"] as $assumption) {
+                $out .= "<li>" . htmlspecialchars($assumption) . "</li>";
+            }
+            $out .= "</ul>\n";
+        }
+        return $out . "</details>\n";
+    }
+
+    /**
+     * The columns a store is exported with, key => label, or null: those of the widget shown with the first export
+     * node that offers the store (the first widget of the store with the same "when"), else those of the first
+     * widget of the store. Static, so the ejected report exports the same columns.
+     */
+    public static function exportColumnsOf($layout, $store)
+    {
+        $with = false;
+        foreach ($layout as $node) {
+            if (isset($node["export"], $node["data"]) && in_array($store, (array)$node["data"], true)) {
+                $with = isset($node["when"]) ? $node["when"] : null;
+                break;
+            }
+        }
+        $first = null;
+        foreach ($layout as $node) {
+            if (!isset($node["widget"], $node["data"], $node["columns"]) || $node["data"] !== $store || !is_array($node["columns"])) {
+                continue;
+            }
+            $columns = array();
+            foreach ($node["columns"] as $key => $settings) {
+                if (is_int($key)) {
+                    $key = $settings;
+                    $settings = array();
+                }
+                $columns[$key] = is_array($settings) && isset($settings["label"]) ? $settings["label"] : $key;
+            }
+            if ((isset($node["when"]) ? $node["when"] : null) === $with) {
+                return $columns;
+            }
+            $first = $first === null ? $columns : $first;
+        }
+        return $first;
+    }
+
+    /**
      * An export node: a download link per format and data store, with the current inputs
      */
     public function exportHtml($node)
     {
         $query = (array)Utility::get($this->specOptions, "query", $_GET);
-        $names = array("csv" => "CSV", "xlsx" => "Excel");
         $links = array();
-        $stores = (array)$node["data"];
-        foreach ($stores as $store) {
+        foreach ((array)$node["data"] as $store) {
             foreach ((array)$node["export"] as $format) {
                 $q = array_merge($query, array("__export" => $format, "__export_data" => $store));
-                $text = isset($node["label"]) ? $node["label"] . " (" . $names[$format] . ")" : "Download " . (count($stores) > 1 ? "$store " : "") . "(" . $names[$format] . ")";
+                $text = static::downloadText($node, $format, $store);
                 $links[] = "<a class=\"koolreport-spec-export\" href=\"?" . htmlspecialchars(http_build_query($q)) . "\">" . htmlspecialchars($text) . "</a>";
             }
         }
         return "<p class=\"koolreport-spec-exports\">" . implode(" ", $links) . "</p>\n";
+    }
+
+    /**
+     * A download link's text: the node's "label", else "Download", with the store when the node offers several,
+     * and the format's name ("Download orders (CSV)")
+     */
+    public static function downloadText($node, $format, $store)
+    {
+        $name = " (" . Registry::$exportFormats[$format] . ")";
+        return isset($node["label"]) ? $node["label"] . $name : "Download" . (count((array)$node["data"]) > 1 ? " $store" : "") . $name;
     }
 
     /**
@@ -837,10 +857,9 @@ class SpecReport extends \koolreport\KoolReport
         if (isset($params["columns"]) && is_array($params["columns"])) {
             foreach ($params["columns"] as $column => $settings) {
                 if (is_array($settings) && isset($settings["format"]) && is_string($settings["format"])) {
-                    $functions = $this->extensions("functions");
-                    $ast = Expression::bindFunctions(Expression::bindParams(Expression::parse($settings["format"], array_keys($functions)), $this->specParams), $functions);
-                    $params["columns"][$column]["formatValue"] = function ($value, $row = null) use ($ast) {
-                        return Expression::evaluate($ast, array_merge(is_array($row) ? $row : array(), array("value" => $value)));
+                    $format = Expression::compile($settings["format"], $this->specParams, $this->extensions("functions"));
+                    $params["columns"][$column]["formatValue"] = function ($value, $row = null) use ($format) {
+                        return $format(array_merge(is_array($row) ? $row : array(), array("value" => $value)));
                     };
                     unset($params["columns"][$column]["format"]);
                 }

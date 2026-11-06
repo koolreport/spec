@@ -145,7 +145,7 @@ foreach (array("widget" => array("widget" => "Table", "data" => "t"), "heading" 
         implode(" | ", errorsFor(mutate($noteBase, "layout.0", $node + array("note" => 5)))));
 }
 
-// The fixture using every feature (also checked against schema/report-spec.schema.json) stays valid
+// The fixture using every feature stays valid (tests/schema.php checks that the schema lists the same names)
 $allFeatures = json_decode(file_get_contents(__DIR__ . "/fixtures/all-features.json"), true);
 $registered = array("extensions" => array("steps" => array("over" => function ($s) { return new \koolreport\processes\Filter(array()); }),
     "layout" => array("banner" => function () { return ""; })));

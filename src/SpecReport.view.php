@@ -14,30 +14,7 @@ if (isset($spec["title"])) {
     echo "<h1>" . htmlspecialchars($params->interpolate($spec["title"])) . "</h1>\n";
 }
 if (isset($spec["about"])) {
-    // What the report is for, its terms and assumptions: folded, so it does not push the data down
-    $about = $spec["about"];
-    echo "<details class=\"koolreport-spec-about\"><summary>About this report</summary>\n";
-    if (isset($about["purpose"])) {
-        echo "<p>" . htmlspecialchars($about["purpose"]) . "</p>\n";
-    }
-    if (isset($about["request"])) {
-        echo "<p><i>Requested: " . htmlspecialchars($about["request"]) . "</i></p>\n";
-    }
-    if (!empty($about["definitions"])) {
-        echo "<dl>";
-        foreach ($about["definitions"] as $term => $meaning) {
-            echo "<dt>" . htmlspecialchars($term) . "</dt><dd>" . htmlspecialchars($meaning) . "</dd>";
-        }
-        echo "</dl>\n";
-    }
-    if (!empty($about["assumptions"])) {
-        echo "<ul>";
-        foreach ($about["assumptions"] as $assumption) {
-            echo "<li>" . htmlspecialchars($assumption) . "</li>";
-        }
-        echo "</ul>\n";
-    }
-    echo "</details>\n";
+    echo \koolreport\spec\SpecReport::aboutHtml($spec["about"]);
 }
 if (!empty($this->specOptions["explain"])) {
     // Developer mode: what the report does, from the spec itself

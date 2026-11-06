@@ -86,7 +86,7 @@ class Form
      */
     public static function controlOf($def, $choices)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         if (isset($def["control"])) {
             return $def["control"];
         }
@@ -105,7 +105,7 @@ class Form
     protected static function field($report, $name, $def, $isParent)
     {
         $params = $report->getSpecParams();
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         $label = isset($def["label"]) ? $def["label"] : $name;
         $choices = $params->choices($name);
         $control = static::controlOf($def, $choices);
@@ -223,15 +223,9 @@ class Form
     {
         $html = "";
         foreach (array("min", "max") as $bound) {
-            if (isset($def[$bound])) {
-                $day = RelativeDate::day($def[$bound], $params->today());
-                if ($day === null) {
-                    $range = RelativeDate::range($def[$bound], $params->today());
-                    $day = $range === null ? null : $range[$bound === "min" ? "start" : "end"];
-                }
-                if ($day !== null) {
-                    $html .= " $bound=\"$day\"";
-                }
+            $day = $params->dateLimit($def, $bound);
+            if ($day !== null) {
+                $html .= " $bound=\"$day\"";
             }
         }
         return $html;

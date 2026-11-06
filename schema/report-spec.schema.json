@@ -230,7 +230,11 @@
             "type": "array",
             "items": {
               "type": "array",
-              "minItems": 3
+              "minItems": 3,
+              "prefixItems": [
+                {"type": "string"},
+                {"enum": ["=", "!=", ">", ">=", "<", "<=", "contain", "notContain", "startWith", "notStartWith", "endWith", "notEndWith", "between", "notBetween", "in", "notIn"]}
+              ]
             },
             "description": "Conditions [column, operator, value]; the value may be \"@param\" (the condition is dropped when the param is All or empty); [column, \"between\", \"@range\"] for a dateRange"
           },

@@ -170,12 +170,7 @@ class Validator
             $this->error("", "the spec must be a JSON object with \"data\" and \"layout\"");
             return;
         }
-        $known = array('$schema', "version", "title", "about", "params", "data", "layout");
-        foreach (array_keys($spec) as $key) {
-            if (!in_array($key, $known, true)) {
-                $this->error($key, "unknown key; allowed: " . implode(", ", $known));
-            }
-        }
+        $this->checkKeys("", $spec, array('$schema', "version", "title", "about", "params", "data", "layout"));
         if (isset($spec["version"]) && $spec["version"] !== 0) {
             $this->error("version", "this runtime reads spec version 0");
         }
@@ -319,12 +314,8 @@ class Validator
                 continue;
             }
             $this->paramDefs[$name] = $def;
-            foreach (array_keys($def) as $key) {
-                if (!in_array($key, Params::$keys, true)) {
-                    $this->error("$path.$key", "unknown key; allowed: " . implode(", ", Params::$keys));
-                }
-            }
-            $type = isset($def["type"]) ? $def["type"] : "string";
+            $this->checkKeys($path, $def, Params::$keys);
+            $type = Params::typeOf($def);
             if (!in_array($type, Params::$types, true)) {
                 $this->error("$path.type", "must be one of " . implode(", ", Params::$types));
                 continue;
@@ -362,11 +353,7 @@ class Validator
                     if (isset($o["label"]) && !is_string($o["label"])) {
                         $this->error("$path.options.label", "must be the column holding each choice's label");
                     }
-                    foreach (array_keys($o) as $key) {
-                        if (!in_array($key, array("data", "value", "label"), true)) {
-                            $this->error("$path.options.$key", "unknown key; allowed: data, value, label");
-                        }
-                    }
+                    $this->checkKeys("$path.options", $o, array("data", "value", "label"));
                 } elseif (!$this->isList($o) || !$o) {
                     $this->error("$path.options", "must be a list of choices, e.g. [5, 10, 20] or [{\"value\": \"S\", \"label\": \"Shipped\"}], or {\"data\": store, \"value\": column}");
                 } else {
@@ -424,7 +411,7 @@ class Validator
 
     protected function checkDefault($path, $def)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         $default = $def["default"];
         if ($default === "all" && empty($def["allowAll"])) {
             $this->error("$path.default", "\"all\" needs \"allowAll\": true");
@@ -449,23 +436,11 @@ class Validator
 
     protected function checkDependsOnCycles($params)
     {
-        $visit = function ($name, $seen) use (&$visit, $params) {
-            if (in_array($name, $seen, true)) {
-                return true;
-            }
-            $parents = isset($params[$name]["dependsOn"]) && is_array($params[$name]["dependsOn"]) ? $params[$name]["dependsOn"] : array();
-            foreach ($parents as $parent) {
-                if (is_string($parent) && isset($params[$parent]) && $visit($parent, array_merge($seen, array($name)))) {
-                    return true;
-                }
-            }
-            return false;
-        };
-        foreach (array_keys($params) as $name) {
-            if ($visit($name, array())) {
-                $this->error("params.$name.dependsOn", "params depend on each other in a cycle");
-                return;
-            }
+        list(, $cycle) = Registry::dependencyOrder(array_keys($params), function ($name) use ($params) {
+            return isset($params[$name]["dependsOn"]) && is_array($params[$name]["dependsOn"]) ? $params[$name]["dependsOn"] : array();
+        });
+        if ($cycle !== null) {
+            $this->error("params.$cycle.dependsOn", "params depend on each other in a cycle");
         }
     }
 
@@ -491,7 +466,7 @@ class Validator
             return null;
         }
         $def = $this->paramDefs[$name];
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         if (($part === "start" || $part === "end") && $type !== "dateRange") {
             $this->error($path, ".$part is only for dateRange params; \"$name\" is $type");
         } elseif ($part === "all" && empty($def["allowAll"])) {
@@ -518,12 +493,7 @@ class Validator
             $this->error($path, "must be an object with \"source\" (+ \"query\" or \"dataset\"), \"rows\" or \"join\"");
             return;
         }
-        $known = array("source", "query", "dataset", "params", "rows", "join", "steps", "note");
-        foreach (array_keys($def) as $key) {
-            if (!in_array($key, $known, true)) {
-                $this->error("$path.$key", "unknown key; allowed: " . implode(", ", $known));
-            }
-        }
+        $this->checkKeys($path, $def, array("source", "query", "dataset", "params", "rows", "join", "steps", "note"));
         $kinds = array_values(array_intersect(array("source", "dataset", "rows", "join"), array_keys($def)));
         if (count($kinds) !== 1) {
             $this->error($path, "needs exactly one of \"source\" (with an optional \"query\"), \"dataset\", \"rows\" or \"join\"");
@@ -605,10 +575,17 @@ class Validator
     {
         $refs = array();
         $lists = array();
+        $names = array();
         foreach ($def["params"] as $key => $value) {
+            if (!is_string($key) || ltrim($key, ":") === "") {
+                $this->error("$path.params", "a binding needs a name, such as \":year\" for :year in the query");
+                continue;
+            }
+            // the SQL names, with the leading ":" the spec may leave out
+            $names[$key] = $key[0] === ":" ? $key : ":" . $key;
             if (!is_string($value) || strpos($value, "@") !== 0) {
                 if (is_array($value)) {
-                    $lists[] = $key[0] === ":" ? $key : ":" . $key;
+                    $lists[] = $names[$key];
                 }
                 continue;
             }
@@ -617,16 +594,12 @@ class Validator
             if ($param !== null) {
                 $refs[$ref[0]][] = array($key, $ref[1]);
                 if (isset($param["type"]) && $param["type"] === "list" && $ref[1] === null) {
-                    $lists[] = $key[0] === ":" ? $key : ":" . $key;
+                    $lists[] = $names[$key];
                 }
             }
         }
         // KoolReport spreads a list param :x into :x_arr_1, :x_arr_2, ... by text replacement,
         // which also rewrites any other name that starts with ":x" (such as ":x_all").
-        $names = array();
-        foreach (array_keys($def["params"]) as $key) {
-            $names[] = $key[0] === ":" ? $key : ":" . $key;
-        }
         foreach ($lists as $list) {
             foreach ($names as $other) {
                 if ($other !== $list && strpos($other, $list) === 0) {
@@ -685,30 +658,37 @@ class Validator
 
     protected function checkJoinCycles($data)
     {
-        $visit = function ($name, $seen) use (&$visit, $data) {
-            if (in_array($name, $seen, true)) {
-                return $name;
-            }
-            $j = isset($data[$name]["join"]) ? $data[$name]["join"] : null;
-            if (!is_array($j)) {
-                return null;
-            }
-            foreach (array("left", "right") as $side) {
-                if (isset($j[$side]) && is_string($j[$side]) && isset($data[$j[$side]])) {
-                    $loop = $visit($j[$side], array_merge($seen, array($name)));
-                    if ($loop !== null) {
-                        return $loop;
-                    }
-                }
-            }
-            return null;
-        };
-        foreach (array_keys($data) as $name) {
-            if ($visit($name, array()) !== null) {
-                $this->error("data.$name.join", "joins form a cycle");
-                return;
+        list(, $cycle) = Registry::dependencyOrder(array_keys($data), function ($name) use ($data) {
+            $j = isset($data[$name]["join"]) && is_array($data[$name]["join"]) ? $data[$name]["join"] : array();
+            return array(isset($j["left"]) ? $j["left"] : null, isset($j["right"]) ? $j["right"] : null);
+        });
+        if ($cycle !== null) {
+            $this->error("data.$cycle.join", "joins form a cycle");
+        }
+    }
+
+    /**
+     * An error for each key of $object that is not allowed
+     */
+    protected function checkKeys($path, $object, $allowed)
+    {
+        foreach (array_keys($object) as $key) {
+            if (!in_array($key, $allowed, true)) {
+                $this->error($path === "" ? $key : "$path.$key", "unknown key; allowed: " . implode(", ", $allowed));
             }
         }
+    }
+
+    /**
+     * Whether $name is a declared param; an error at $path when not
+     */
+    protected function declared($path, $name)
+    {
+        if (is_string($name) && isset($this->paramDefs[$name])) {
+            return true;
+        }
+        $this->error($path, "must name a param declared in \"params\"");
+        return false;
     }
 
     protected function checkStep($path, $step)
@@ -742,6 +722,45 @@ class Validator
             }
             return true;
         };
+        // Steps whose settings are an object of column => value, each value passing one test
+        $each = array(
+            "sort" => array("column => \"asc\" or \"desc\"", function ($v) {
+                return in_array($v, array("asc", "desc"), true);
+            }, "must be \"asc\" or \"desc\""),
+            "meta" => array("column => settings", array($this, "isObject"), "must be an object such as {\"type\": \"number\", \"prefix\": \"$\"}"),
+            "rename" => array("old name => new name", "is_string", "must be a column name"),
+            "accumulate" => array("new column => source column", "is_string", "must be a column name"),
+            "difference" => array("new column => source column", "is_string", "must be a column name"),
+            "copy" => array("new column => column to copy", "is_string", "must be a column name"),
+            "rowNumber" => array("new column => first number, e.g. {\"rank\": 1}", "is_int", "must be the first number, e.g. 1"),
+            "timeBucket" => array("date column => bucket", function ($v) {
+                return in_array($v, Registry::$timeBuckets, true);
+            }, "bucket must be one of " . implode(", ", Registry::$timeBuckets)),
+            "valueMap" => array("column => {from: to}", array($this, "isObject"), "must be an object of value => replacement"),
+            "dateFormat" => array("column => format, e.g. {\"orderDate\": \"d/m/Y\"} or {\"orderDate\": {\"from\": \"Y-m-d H:i:s\", \"to\": \"d/m/Y\"}}", function ($v) {
+                return is_string($v) || ($this->isObject($v) && isset($v["to"]) && is_string($v["to"]) && (!isset($v["from"]) || is_string($v["from"])));
+            }, "must be a PHP date format such as \"d/m/Y\", or {\"from\": ..., \"to\": ...}"),
+            "aggregate" => array("new column => [aggregate, column], e.g. {\"total\": [\"sum\", \"amount\"]}", function ($v) {
+                return $this->isList($v) && count($v) === 2 && in_array($v[0], Registry::$aggregates, true) && is_string($v[1]);
+            }, "must be [aggregate, column]; aggregates: " . implode(", ", Registry::$aggregates)),
+        );
+        if (isset($each[$name])) {
+            list($what, $test, $message) = $each[$name];
+            if ($columnMap($what)) {
+                foreach ($p as $k => $v) {
+                    if (!call_user_func($test, $v)) {
+                        $this->error("$path.$k", $message);
+                    }
+                }
+            }
+            return;
+        }
+        if (in_array($name, array("only", "remove", "trim"), true)) {
+            if (!$this->isList($p) || !$p) {
+                $this->error($path, "must be a list of column names");
+            }
+            return;
+        }
         switch ($name) {
         case "filter":
             if (!$this->isList($p) || !$p) {
@@ -782,15 +801,6 @@ class Validator
                 $this->error($path, "needs at least one aggregate, e.g. \"sum\": [\"amount\"]");
             }
             break;
-        case "sort":
-            if ($columnMap("column => \"asc\" or \"desc\"")) {
-                foreach ($p as $col => $dir) {
-                    if (!in_array($dir, array("asc", "desc"), true)) {
-                        $this->error("$path.$col", "must be \"asc\" or \"desc\"");
-                    }
-                }
-            }
-            break;
         case "limit":
             if (is_string($p) && strpos($p, "@") === 0) {
                 $this->checkReference($path, $p, "limit");
@@ -805,41 +815,6 @@ class Validator
                 }
             }
             break;
-        case "meta":
-            if ($columnMap("column => settings")) {
-                foreach ($p as $col => $settings) {
-                    if (!$this->isObject($settings)) {
-                        $this->error("$path.$col", "must be an object such as {\"type\": \"number\", \"prefix\": \"$\"}");
-                    }
-                }
-            }
-            break;
-        case "rename":
-        case "accumulate":
-        case "difference":
-            if ($columnMap($name === "rename" ? "old name => new name" : "new column => source column")) {
-                foreach ($p as $k => $v) {
-                    if (!is_string($v)) {
-                        $this->error("$path.$k", "must be a column name");
-                    }
-                }
-            }
-            break;
-        case "only":
-        case "remove":
-            if (!$this->isList($p) || !$p) {
-                $this->error($path, "must be a list of column names");
-            }
-            break;
-        case "timeBucket":
-            if ($columnMap("date column => bucket")) {
-                foreach ($p as $col => $bucket) {
-                    if (!in_array($bucket, Registry::$timeBuckets, true)) {
-                        $this->error("$path.$col", "bucket must be one of " . implode(", ", Registry::$timeBuckets));
-                    }
-                }
-            }
-            break;
         case "numberRange":
             if ($columnMap("column => {label: [from, to]}")) {
                 foreach ($p as $col => $ranges) {
@@ -847,33 +822,6 @@ class Validator
                         if (!$this->isList($r) || count($r) !== 2 || !($r[0] === null || is_numeric($r[0])) || !($r[1] === null || is_numeric($r[1]))) {
                             $this->error("$path.$col.$label", "must be [from, to] with numbers, null for an open end");
                         }
-                    }
-                }
-            }
-            break;
-        case "valueMap":
-            if ($columnMap("column => {from: to}")) {
-                foreach ($p as $col => $map) {
-                    if (!$this->isObject($map)) {
-                        $this->error("$path.$col", "must be an object of value => replacement");
-                    }
-                }
-            }
-            break;
-        case "copy":
-            if ($columnMap("new column => column to copy")) {
-                foreach ($p as $k => $v) {
-                    if (!is_string($v)) {
-                        $this->error("$path.$k", "must be a column name");
-                    }
-                }
-            }
-            break;
-        case "rowNumber":
-            if ($columnMap("new column => first number, e.g. {\"rank\": 1}")) {
-                foreach ($p as $k => $v) {
-                    if (!is_int($v)) {
-                        $this->error("$path.$k", "must be the first number, e.g. 1");
                     }
                 }
             }
@@ -889,20 +837,6 @@ class Validator
                 }
             }
             break;
-        case "trim":
-            if (!$this->isList($p) || !$p) {
-                $this->error($path, "must be a list of column names");
-            }
-            break;
-        case "dateFormat":
-            if ($columnMap("column => format, e.g. {\"orderDate\": \"d/m/Y\"} or {\"orderDate\": {\"from\": \"Y-m-d H:i:s\", \"to\": \"d/m/Y\"}}")) {
-                foreach ($p as $k => $v) {
-                    if (!is_string($v) && !($this->isObject($v) && isset($v["to"]) && is_string($v["to"]) && (!isset($v["from"]) || is_string($v["from"])))) {
-                        $this->error("$path.$k", "must be a PHP date format such as \"d/m/Y\", or {\"from\": ..., \"to\": ...}");
-                    }
-                }
-            }
-            break;
         case "numberBucket":
             if ($columnMap("column => {\"step\": 1000, \"formatString\": \"{from} - {to}\"}")) {
                 foreach ($p as $k => $v) {
@@ -914,15 +848,6 @@ class Validator
                                 $this->error("$path.$k.$key", "unknown key; allowed: step, formatString, decimals, prefix, suffix, thousandSeparator, decimalPoint");
                             }
                         }
-                    }
-                }
-            }
-            break;
-        case "aggregate":
-            if ($columnMap("new column => [aggregate, column], e.g. {\"total\": [\"sum\", \"amount\"]}")) {
-                foreach ($p as $k => $v) {
-                    if (!$this->isList($v) || count($v) !== 2 || !in_array($v[0], Registry::$aggregates, true) || !is_string($v[1])) {
-                        $this->error("$path.$k", "must be [aggregate, column]; aggregates: " . implode(", ", Registry::$aggregates));
                     }
                 }
             }
@@ -985,9 +910,7 @@ class Validator
             return;
         }
         foreach ($when as $name => $condition) {
-            if (!isset($this->paramDefs[$name])) {
-                $this->error("$path.$name", "must name a param declared in \"params\"");
-            } elseif (!is_scalar($condition) && !($this->isList($condition) && $condition)) {
+            if ($this->declared("$path.$name", $name) && !is_scalar($condition) && !($this->isList($condition) && $condition)) {
                 $this->error("$path.$name", "must be \"set\", \"unset\", a value or a list of values");
             }
         }
@@ -1008,9 +931,7 @@ class Validator
             return;
         }
         foreach ($node["breadcrumb"] as $j => $name) {
-            if (!is_string($name) || !isset($this->paramDefs[$name])) {
-                $this->error("$path.breadcrumb[$j]", "must name a param declared in \"params\"");
-            }
+            $this->declared("$path.breadcrumb[$j]", $name);
         }
         if (isset($node["root"]) && !is_string($node["root"])) {
             $this->error("$path.root", "must be text, e.g. \"All years\"");
@@ -1032,7 +953,7 @@ class Validator
             $this->error("$path.export", "must be a list of formats: \"csv\" (built in), \"xlsx\" (KoolReport Pro: koolreport/excel)");
         } else {
             foreach ($formats as $j => $format) {
-                if (!in_array($format, array("csv", "xlsx"), true)) {
+                if (!in_array($format, array_keys(Registry::$exportFormats), true)) {
                     $this->error("$path.export[$j]", "must be \"csv\" or \"xlsx\"");
                 }
             }
@@ -1078,15 +999,9 @@ class Validator
             $this->error("$path.drill", "must be {\"set\": {param: column of the clicked row}, \"clear\": [params]}, e.g. {\"set\": {\"year\": \"year\"}, \"clear\": [\"month\"]}");
             return;
         }
-        foreach (array_keys($drill) as $key) {
-            if (!in_array($key, array("set", "clear"), true)) {
-                $this->error("$path.drill.$key", "unknown key; allowed: set, clear");
-            }
-        }
+        $this->checkKeys("$path.drill", $drill, array("set", "clear"));
         foreach ($drill["set"] as $name => $column) {
-            if (!isset($this->paramDefs[$name])) {
-                $this->error("$path.drill.set.$name", "must name a param declared in \"params\"");
-            } elseif (!is_string($column)) {
+            if ($this->declared("$path.drill.set.$name", $name) && !is_string($column)) {
                 $this->error("$path.drill.set.$name", "must be the column of the clicked row whose value the param takes");
             }
         }
@@ -1095,9 +1010,7 @@ class Validator
                 $this->error("$path.drill.clear", "must be a list of params");
             } else {
                 foreach ($drill["clear"] as $j => $name) {
-                    if (!is_string($name) || !isset($this->paramDefs[$name])) {
-                        $this->error("$path.drill.clear[$j]", "must name a param declared in \"params\"");
-                    }
+                    $this->declared("$path.drill.clear[$j]", $name);
                 }
             }
         }
@@ -1118,9 +1031,10 @@ class Validator
             return;
         }
         foreach ($node["form"] as $j => $name) {
-            if (!is_string($name) || !isset($this->paramDefs[$name])) {
-                $this->error("$path.form[$j]", "must name a param declared in \"params\"");
-            } elseif (isset($inForm[$name])) {
+            if (!$this->declared("$path.form[$j]", $name)) {
+                continue;
+            }
+            if (isset($inForm[$name])) {
                 $this->error("$path.form[$j]", "\"$name\" is already in the form at {$inForm[$name]}; a param goes in one form");
             } else {
                 $inForm[$name] = $path;

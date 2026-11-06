@@ -87,6 +87,10 @@ class Registry
     public static $timeBuckets = array("date", "week", "month", "quarter", "year", "hourofday", "dayofweek", "dayofmonth", "monthofyear", "hour");
     public static $filterOperators = array("=", "!=", ">", ">=", "<", "<=", "contain", "notContain", "startWith", "notStartWith", "endWith", "notEndWith", "between", "notBetween", "in", "notIn");
     public static $aggregates = array("sum", "count", "avg", "min", "max");
+    /**
+     * Export formats and their names on download links: csv built in, xlsx with KoolReport Pro (koolreport/excel)
+     */
+    public static $exportFormats = array("csv" => "CSV", "xlsx" => "Excel");
 
     /**
      * The client event a widget fires when an item is clicked, with the clicked row's index in
@@ -119,6 +123,77 @@ class Registry
         }
         $keys = array_values(array_diff(array_keys($step), array("note")));
         return count($keys) === 1 && is_string($keys[0]) ? $keys[0] : null;
+    }
+
+    /**
+     * A step's settings as its Process takes them: column lists of group and pivot joined with commas, pivot's
+     * rows/columns as its dimensions; only/remove as a plain list; other steps as written. The report and the
+     * ejected code build each process from the same settings.
+     *
+     * @param string $name The step name
+     * @param mixed  $p    The step's settings in the spec
+     *
+     * @return mixed
+     */
+    public static function stepSettings($name, $p)
+    {
+        $joined = function ($columns) {
+            return is_array($columns) ? implode(",", $columns) : $columns;
+        };
+        switch ($name) {
+        case "group":
+            return array_map($joined, $p);
+        case "only":
+        case "remove":
+            return array_values($p);
+        case "pivot":
+            $dimensions = array();
+            foreach (array("rows" => "row", "columns" => "column") as $from => $to) {
+                if (isset($p[$from])) {
+                    $dimensions[$to] = $joined($p[$from]);
+                }
+            }
+            return array("dimensions" => $dimensions, "aggregates" => array_map($joined, $p["aggregates"]));
+        }
+        return $p;
+    }
+
+    /**
+     * Names in dependency order (each after those it depends on, otherwise in the given order), and the name whose
+     * dependencies were being followed when a cycle showed up (null when there is none)
+     *
+     * @param array    $names   The names
+     * @param callable $parents function ($name): the names it depends on; names not in $names are left out
+     *
+     * @return array array(order, name or null)
+     */
+    public static function dependencyOrder($names, $parents)
+    {
+        $known = array_flip($names);
+        $order = array();
+        $state = array();   // 1 while its dependencies are followed, 2 when placed
+        $cycle = null;
+        $root = null;
+        $visit = function ($name) use (&$visit, &$order, &$state, &$cycle, &$root, $known, $parents) {
+            if (isset($state[$name])) {
+                if ($state[$name] === 1 && $cycle === null) {
+                    $cycle = $root;
+                }
+                return;
+            }
+            $state[$name] = 1;
+            foreach ($parents($name) as $parent) {
+                if (is_string($parent) && isset($known[$parent])) {
+                    $visit($parent);
+                }
+            }
+            $state[$name] = 2;
+            $order[] = $name;
+        };
+        foreach ($names as $root) {
+            $visit($root);
+        }
+        return array($order, $cycle);
     }
 
     /**

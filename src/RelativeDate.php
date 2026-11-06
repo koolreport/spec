@@ -23,8 +23,6 @@ namespace koolreport\spec;
 
 class RelativeDate
 {
-    protected static $units = array("day", "week", "month", "quarter", "year");
-
     /**
      * Today as a date, from options "today" (a fixed anchor for demos and tests) and "timezone"
      *

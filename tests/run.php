@@ -151,5 +151,11 @@ require __DIR__ . "/export.php";
 // The inputs as JSON Schema, for assistants.
 require __DIR__ . "/inputs.php";
 
+// Bugs found in the 2026-11-06 review.
+require __DIR__ . "/fixes.php";
+
+// The JSON Schema lists the same names as the code.
+require __DIR__ . "/schema.php";
+
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

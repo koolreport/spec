@@ -105,22 +105,7 @@ class Expression
      */
     public static function columns($ast)
     {
-        if ($ast[0] === "col") {
-            return array($ast[1]);
-        }
-        $names = array();
-        foreach (array_slice($ast, 1) as $part) {
-            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
-                $names = array_merge($names, static::columns($part));
-            } elseif (is_array($part)) {
-                foreach ($part as $arg) {
-                    if (is_array($arg)) {
-                        $names = array_merge($names, static::columns($arg));
-                    }
-                }
-            }
-        }
-        return array_values(array_unique($names));
+        return static::collect($ast, "col");
     }
 
     /**
@@ -132,22 +117,19 @@ class Expression
      */
     public static function params($ast)
     {
-        if ($ast[0] === "param") {
-            return array($ast[1]);
-        }
-        $names = array();
-        foreach (array_slice($ast, 1) as $part) {
-            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
-                $names = array_merge($names, static::params($part));
-            } elseif (is_array($part)) {
-                foreach ($part as $arg) {
-                    if (is_array($arg)) {
-                        $names = array_merge($names, static::params($arg));
-                    }
-                }
-            }
-        }
-        return array_values(array_unique($names));
+        return static::collect($ast, "param");
+    }
+
+    /**
+     * The registered functions an expression calls
+     *
+     * @param array $ast A parsed expression
+     *
+     * @return array Names
+     */
+    public static function extensions($ast)
+    {
+        return static::collect($ast, "ext");
     }
 
     /**
@@ -161,54 +143,21 @@ class Expression
      */
     public static function bindFunctions($ast, $functions)
     {
-        $byName = array();
-        foreach ($functions as $name => $callable) {
-            $byName[strtolower($name)] = $callable;
-        }
-        if ($ast[0] === "ext" && isset($byName[$ast[1]])) {
-            $callable = $byName[$ast[1]];
+        $byName = array_change_key_case($functions, CASE_LOWER);
+        $bind = function ($node) use ($byName, &$bind) {
+            if ($node[0] !== "ext" || !isset($byName[$node[1]])) {
+                return null;
+            }
+            $callable = $byName[$node[1]];
             $args = array();
-            foreach ($ast[2] as $arg) {
-                $args[] = static::bindFunctions($arg, $functions);
+            foreach ($node[2] as $arg) {
+                $args[] = Expression::map($arg, $bind);
             }
             return array("extfn", function ($values) use ($callable) {
                 return call_user_func_array($callable, $values);
             }, $args);
-        }
-        foreach ($ast as $i => $part) {
-            if ($i > 0 && is_array($part) && isset($part[0]) && is_string($part[0])) {
-                $ast[$i] = static::bindFunctions($part, $functions);
-            } elseif ($i > 0 && is_array($part)) {
-                foreach ($part as $j => $arg) {
-                    $ast[$i][$j] = static::bindFunctions($arg, $functions);
-                }
-            }
-        }
-        return $ast;
-    }
-
-    /**
-     * The registered functions an expression calls
-     *
-     * @param array $ast A parsed expression
-     *
-     * @return array Names
-     */
-    public static function extensions($ast)
-    {
-        $names = $ast[0] === "ext" ? array($ast[1]) : array();
-        foreach (array_slice($ast, 1) as $part) {
-            if (is_array($part) && isset($part[0]) && is_string($part[0])) {
-                $names = array_merge($names, static::extensions($part));
-            } elseif (is_array($part)) {
-                foreach ($part as $arg) {
-                    if (is_array($arg)) {
-                        $names = array_merge($names, static::extensions($arg));
-                    }
-                }
-            }
-        }
-        return array_values(array_unique($names));
+        };
+        return static::map($ast, $bind);
     }
 
     /**
@@ -221,15 +170,43 @@ class Expression
      */
     public static function bindParams($ast, $params)
     {
-        if ($ast[0] === "param") {
-            return array("lit", $params->get($ast[1]));
+        return static::map($ast, function ($node) use ($params) {
+            return $node[0] === "param" ? array("lit", $params->get($node[1])) : null;
+        });
+    }
+
+    /**
+     * The values of one kind of node in an expression ("col", "param", "ext"), each once
+     */
+    protected static function collect($ast, $kind)
+    {
+        $names = $ast[0] === $kind ? array($ast[1]) : array();
+        foreach (array_slice($ast, 1) as $part) {
+            // an operand is a node; a function's arguments are a list of nodes
+            foreach (is_array($part) && isset($part[0]) && is_string($part[0]) ? array($part) : (is_array($part) ? $part : array()) as $child) {
+                if (is_array($child)) {
+                    $names = array_merge($names, static::collect($child, $kind));
+                }
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * An expression with nodes replaced: $replace returns a node's replacement, or null to keep it (and look inside)
+     */
+    protected static function map($ast, $replace)
+    {
+        $replaced = $replace($ast);
+        if ($replaced !== null) {
+            return $replaced;
         }
         foreach ($ast as $i => $part) {
             if ($i > 0 && is_array($part) && isset($part[0]) && is_string($part[0])) {
-                $ast[$i] = static::bindParams($part, $params);
+                $ast[$i] = static::map($part, $replace);
             } elseif ($i > 0 && is_array($part)) {
                 foreach ($part as $j => $arg) {
-                    $ast[$i][$j] = static::bindParams($arg, $params);
+                    $ast[$i][$j] = static::map($arg, $replace);
                 }
             }
         }

@@ -119,7 +119,7 @@ class Explainer
     /**
      * "{year}" in a title or text, for readers: "[Year]" (the value chosen when the report runs)
      */
-    protected function placeholders($text)
+    public function placeholders($text)
     {
         $defs = $this->paramDefs();
         return preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function ($m) use ($defs) {
@@ -145,7 +145,7 @@ class Explainer
     {
         $types = array("string" => "text", "number" => "number", "integer" => "whole number", "boolean" => "yes/no",
             "date" => "date", "dateRange" => "date range", "list" => "one or more values");
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = Params::typeOf($def);
         $text = "**" . $this->inputName($name) . "**" . (isset($def["label"]) ? " (`$name`)" : "") . ": " . (isset($types[$type]) ? $types[$type] : $type);
         if (isset($def["options"]["data"])) {
             $text .= ", chosen from the data store " . $def["options"]["data"]
@@ -271,6 +271,21 @@ class Explainer
         $columns = function ($v) {
             return is_array($v) ? implode(", ", $v) : (string)$v;
         };
+        // Steps of new column => column (or start): a verb, then one phrase per pair
+        $pairs = array(
+            "rename" => array("renames", "%1\$s to %2\$s"),
+            "accumulate" => array("adds", "%1\$s = running total of %2\$s"),
+            "difference" => array("adds", "%1\$s = change of %2\$s from the previous row"),
+            "copy" => array("adds", "%1\$s as a copy of %2\$s"),
+            "rowNumber" => array("adds", "%1\$s = the row number, starting at %2\$s"),
+        );
+        if (isset($pairs[$name])) {
+            $parts = array();
+            foreach ((array)$p as $key => $value) {
+                $parts[] = sprintf($pairs[$name][1], $key, $value);
+            }
+            return $pairs[$name][0] . " " . implode(", ", $parts);
+        }
         switch ($name) {
         case "filter":
             $conditions = array();
@@ -280,18 +295,17 @@ class Explainer
                 }
                 $op = isset(static::$operators[$c[1]]) ? static::$operators[$c[1]] : $c[1];
                 $ref = Params::reference($c[2]);
-                if ($ref !== null && $ref[1] === null && isset($this->paramDefs()[$ref[0]]["type"]) && $this->paramDefs()[$ref[0]]["type"] === "dateRange") {
-                    $conditions[] = "{$c[0]} is within " . $this->inputName($ref[0]);
-                    continue;
+                $defs = $this->paramDefs();
+                if ($ref !== null && $ref[1] === null && isset($defs[$ref[0]]["type"]) && $defs[$ref[0]]["type"] === "dateRange") {
+                    $text = "{$c[0]} is " . ($c[1] === "notBetween" ? "outside " : "within ") . $this->inputName($ref[0]);
+                    $optional = !empty($defs[$ref[0]]["allowAll"]) ? $ref[0] : null;
+                } else {
+                    $text = "{$c[0]} $op " . $this->operand($c[2]) . (isset($c[3]) ? " and " . $this->operand($c[3]) : "");
+                    $upper = isset($c[3]) ? Params::reference($c[3]) : null;
+                    $optional = $ref !== null ? $ref[0] : ($upper !== null ? $upper[0] : null);
                 }
-                $text = "{$c[0]} $op " . $this->operand($c[2]);
-                if (isset($c[3])) {
-                    $text .= " and " . $this->operand($c[3]);
-                }
-                if ($ref !== null) {
-                    $text .= " (left out when " . $this->inputName($ref[0]) . " is All or empty)";
-                }
-                $conditions[] = $text;
+                // the runtime leaves out a condition on an input that is All or empty
+                $conditions[] = $text . ($optional !== null ? " (left out when " . $this->inputName($optional) . " is All or empty)" : "");
             }
             return "keeps the rows where " . implode(", and ", $conditions);
         case "group":
@@ -321,12 +335,6 @@ class Explainer
             return "calculates " . implode("; ", $parts);
         case "meta":
             return "sets how " . implode(", ", array_keys((array)$p)) . " are shown";
-        case "rename":
-            $parts = array();
-            foreach ((array)$p as $from => $to) {
-                $parts[] = "$from to $to";
-            }
-            return "renames " . implode(", ", $parts);
         case "only":
             return "keeps only the columns " . $columns($p);
         case "remove":
@@ -357,30 +365,6 @@ class Explainer
                 $parts[] = "in $col, " . implode(", ", $pairs);
             }
             return "replaces values: " . implode("; ", $parts);
-        case "accumulate":
-            $parts = array();
-            foreach ((array)$p as $new => $col) {
-                $parts[] = "$new = running total of $col";
-            }
-            return "adds " . implode(", ", $parts);
-        case "difference":
-            $parts = array();
-            foreach ((array)$p as $new => $col) {
-                $parts[] = "$new = change of $col from the previous row";
-            }
-            return "adds " . implode(", ", $parts);
-        case "copy":
-            $parts = array();
-            foreach ((array)$p as $new => $col) {
-                $parts[] = "$new as a copy of $col";
-            }
-            return "adds " . implode(", ", $parts);
-        case "rowNumber":
-            $parts = array();
-            foreach ((array)$p as $col => $start) {
-                $parts[] = "$col = the row number, starting at $start";
-            }
-            return "adds " . implode(", ", $parts);
         case "textCase":
             $words = array("upper" => "upper case", "lower" => "lower case", "first-cap" => "a capital first letter", "all-cap" => "a capital on every word");
             $parts = array();
@@ -442,7 +426,7 @@ class Explainer
             return "(invalid)";
         }
         if (isset($node["export"])) {
-            $names = array("csv" => "CSV", "xlsx" => "Excel");
+            $names = Registry::$exportFormats;
             return "links to download " . implode(", ", (array)(isset($node["data"]) ? $node["data"] : array())) . " as "
                 . implode(" or ", array_map(function ($f) use ($names) { return isset($names[$f]) ? $names[$f] : $f; }, (array)$node["export"]))
                 . ", with the inputs chosen";

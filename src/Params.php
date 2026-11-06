@@ -72,7 +72,7 @@ class Params
      */
     public function coerce($def, $value)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = static::typeOf($def);
         $allowAll = !empty($def["allowAll"]);
         if ($value === null) {
             // No default: string params start empty, others need a value
@@ -112,7 +112,7 @@ class Params
      */
     protected function scalar($def, $value)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = static::typeOf($def);
         if (is_array($value) && $type !== "dateRange") {
             return array(false, null);
         }
@@ -178,18 +178,37 @@ class Params
         }
     }
 
+    /**
+     * An input's type ("string" when it names none)
+     */
+    public static function typeOf($def)
+    {
+        return is_array($def) && isset($def["type"]) ? $def["type"] : "string";
+    }
+
+    /**
+     * The day a date input's "min" or "max" means today ("YYYY-MM-DD"), or null
+     *
+     * A range means its first day as "min" ("min": "last 12 months") and its last as "max". The input form's
+     * date pickers use the same days.
+     */
+    public function dateLimit($def, $bound)
+    {
+        if (!isset($def[$bound])) {
+            return null;
+        }
+        $day = RelativeDate::day($def[$bound], $this->today, $this->weekStart);
+        if ($day === null) {
+            $range = RelativeDate::range($def[$bound], $this->today, $this->weekStart);
+            $day = $range === null ? null : $range[$bound === "min" ? "start" : "end"];
+        }
+        return $day;
+    }
+
     protected function withinDates($def, $start, $end)
     {
         foreach (array("min", "max") as $bound) {
-            if (!isset($def[$bound])) {
-                continue;
-            }
-            $limit = RelativeDate::day($def[$bound], $this->today, $this->weekStart);
-            if ($limit === null) {
-                // "min": "last 12 months" means its first day; "max" its last
-                $range = RelativeDate::range($def[$bound], $this->today, $this->weekStart);
-                $limit = $range === null ? null : $range[$bound === "min" ? "start" : "end"];
-            }
+            $limit = $this->dateLimit($def, $bound);
             if ($limit !== null && ($bound === "min" ? $start < $limit : $end > $limit)) {
                 return false;
             }
@@ -237,7 +256,7 @@ class Params
 
     protected function emptyValue($def)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = static::typeOf($def);
         return $type === "list" ? array() : ($type === "string" ? "" : null);
     }
 
@@ -408,7 +427,7 @@ class Params
 
     protected static function inputSchema($name, $def, $params)
     {
-        $type = isset($def["type"]) ? $def["type"] : "string";
+        $type = static::typeOf($def);
         $notes = isset($def["note"]) && is_string($def["note"]) ? array($def["note"]) : array();
         $x = array("type" => $type);
 
