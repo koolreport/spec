@@ -9,6 +9,12 @@ use koolreport\spec\Params;
 use koolreport\spec\RelativeDate;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 // Relative dates, on a fixed Wednesday 2024-05-15 (and the edges of months and years).
 $today = RelativeDate::today(array("today" => "2024-05-15"));
 $range = function ($phrase, $weekStart = "monday", $on = null) use ($today) {

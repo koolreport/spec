@@ -8,6 +8,12 @@
 use koolreport\spec\Ejector;
 use koolreport\spec\SpecReport;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $ejectDir = sys_get_temp_dir() . "/koolreport-spec-eject-" . getmypid();
 @mkdir($ejectDir);
 $ejected = 0;

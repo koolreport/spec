@@ -9,6 +9,12 @@ use koolreport\spec\Explainer;
 use koolreport\spec\SpecReport;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $sales = array(
     array("region" => "North", "product" => "A", "amount" => 100, "qty" => 2),
     array("region" => "North", "product" => "B", "amount" => 250, "qty" => 5),

@@ -10,6 +10,12 @@ use koolreport\spec\Form;
 use koolreport\spec\SpecReport;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $rowsOf = function ($spec, $params = array(), $store = "t") {
     $report = new SpecReport($spec, array("params" => $params));
     $report->run();

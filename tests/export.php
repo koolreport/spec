@@ -10,6 +10,12 @@ use koolreport\spec\Explainer;
 use koolreport\spec\SpecReport;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $exportSpec = array(
     "title" => "Customers",
     "params" => array("country" => array("type" => "string", "label" => "Country", "options" => array("FR", "JP"), "allowAll" => true, "default" => "all")),

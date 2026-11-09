@@ -10,6 +10,12 @@ use koolreport\spec\SpecException;
 use koolreport\spec\SpecReport;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $people = array(
     array("name" => "  ann ", "joined" => "2024-03-05", "amount" => 120),
     array("name" => "bob", "joined" => "2024-11-20", "amount" => 340),

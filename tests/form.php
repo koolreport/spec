@@ -8,6 +8,12 @@ use koolreport\spec\Form;
 use koolreport\spec\SpecReport;
 use koolreport\spec\Validator;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $places = array(
     array("country" => "France", "city" => "Paris"), array("country" => "France", "city" => "Lyon"),
     array("country" => "Japan", "city" => "Tokyo"), array("country" => "Japan", "city" => "Osaka"),

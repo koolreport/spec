@@ -7,6 +7,12 @@
  * The autoloader must provide koolreport/core (and, for the widget checks, the packages used).
  */
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $autoload = isset($argv[1]) ? $argv[1] : __DIR__ . "/../vendor/autoload.php";
 require $autoload;
 require_once __DIR__ . "/../autoload-dev.php";
@@ -156,6 +162,9 @@ require __DIR__ . "/fixes.php";
 
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";
+
+// Test scripts never run on a web request; Packagist downloads leave tests/ out.
+require __DIR__ . "/web.php";
 
 echo $failed ? "\n$failed FAILED\n" : "\nall passed\n";
 exit($failed ? 1 : 0);

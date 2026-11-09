@@ -8,6 +8,12 @@ use koolreport\spec\Form;
 use koolreport\spec\Params;
 use koolreport\spec\Registry;
 
+// Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
+if (PHP_SAPI !== "cli") {
+    http_response_code(404);
+    exit;
+}
+
 $schema = json_decode(file_get_contents(__DIR__ . "/../schema/report-spec.schema.json"), true);
 $steps = $schema['$defs']["steps"]["items"]["properties"];
 $param = $schema["properties"]["params"]["additionalProperties"]["properties"];
