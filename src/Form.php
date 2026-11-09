@@ -5,8 +5,8 @@
  *
  * Controls are plain HTML, escaped here. When KoolReport Pro's inputs package is installed, a
  * date range uses its DateRangePicker (with preset ranges) and a long list of choices its Select2
- * (with search), as long as every value and label is plain text; those widgets print values
- * without escaping, so anything else stays plain HTML.
+ * (with search), as long as every value and label is plain text (no characters HTML or JavaScript
+ * treat specially); otherwise the control stays plain HTML.
  *
  * @category  Spec
  * @package   KoolReport

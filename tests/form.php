@@ -125,7 +125,7 @@ if (class_exists("koolreport\\inputs\\Select2")) {
     check("pro: cascading parent submits on change", strpos($html, "ksp_country.on('change',function(){ koolreportSpecSubmit(this.form); })") !== false);
     check("pro: All first in a single Select2", strpos($html, "<option value=\"all\" selected>All</option>") !== false);
     check("pro: radios stay plain HTML", strpos($render($formSpec, array())[1], "name=\"size\" value=\"all\" checked> All") !== false);
-    check("pro: unsafe choices stay plain HTML", strpos($render($escapes, array())[1], "<select id=\"ksp_country\" name=\"country\"") !== false);
+    check("pro: choices with special characters stay plain HTML", strpos($render($escapes, array())[1], "<select id=\"ksp_country\" name=\"country\"") !== false);
 } else {
     echo "     (KoolReport Pro inputs not installed: Pro form checks skipped)\n";
 }
