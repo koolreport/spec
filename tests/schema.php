@@ -65,7 +65,7 @@ check("a setting the widget does not read is a warning with the setting meant; t
     && array_column($result["warnings"], "message") === array("Table has no setting \"colums\"; KoolReport ignores it. Did you mean \"columns\"?"), json_encode($result));
 $typed = function ($class) {
     return $class === "koolreport\\widgets\\koolphp\\Table"
-        ? array(array("columns", "paging", "dataSource"), false, array("paging" => array("array|true", "false turns paging ON."), "columns" => array("array", null)))
+        ? array(array("columns", "paging", "dataSource"), false, array("paging" => array("array|bool", "true or an array turns paging on."), "columns" => array("array", null)))
         : null;
 };
 $paging = function ($value) use ($valid, $options, $typed) {
@@ -73,6 +73,7 @@ $paging = function ($value) use ($valid, $options, $typed) {
     return array_column($result["warnings"], "message");
 };
 check("a setting given a kind of value its widget does not work with is a warning, with the note",
-    $paging(false) === array("Table setting \"paging\" takes array|true, not false. false turns paging ON.")
-    && $paging("yes") === array("Table setting \"paging\" takes array|true, not a string. false turns paging ON.")
-    && $paging(true) === array() && $paging(array("pageSize" => 5)) === array(), json_encode(array($paging(false), $paging("yes"), $paging(true))));
+    $paging("yes") === array("Table setting \"paging\" takes array|bool, not a string. true or an array turns paging on.")
+    && $paging(10) === array("Table setting \"paging\" takes array|bool, not a number. true or an array turns paging on.")
+    && $paging(true) === array() && $paging(false) === array() && $paging(array("pageSize" => 5)) === array(),
+    json_encode(array($paging("yes"), $paging(10), $paging(false))));
