@@ -23,15 +23,7 @@ class Form
     /**
      * Controls a param may ask for with "control", by type
      */
-    public static $controls = array(
-        "string" => array("text", "select", "radio"),
-        "number" => array("number", "select", "radio"),
-        "integer" => array("number", "select", "radio"),
-        "list" => array("select", "checkboxes"),
-        "boolean" => array("checkbox"),
-        "date" => array("date"),
-        "dateRange" => array("dateRange"),
-    );
+    public static $controls = Vocabulary::CONTROLS;
 
     /**
      * Up to this many choices show as radios or checkboxes, more as a dropdown

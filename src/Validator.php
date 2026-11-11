@@ -170,9 +170,9 @@ class Validator
             $this->error("", "the spec must be a JSON object with \"data\" and \"layout\"");
             return;
         }
-        $this->checkKeys("", $spec, array('$schema', "version", "title", "about", "params", "data", "layout"));
-        if (isset($spec["version"]) && $spec["version"] !== 0) {
-            $this->error("version", "this runtime reads spec version 0");
+        $this->checkKeys("", $spec, Vocabulary::TOP_KEYS);
+        if (isset($spec["version"]) && !in_array($spec["version"], Vocabulary::VERSIONS, true)) {
+            $this->error("version", "this runtime reads spec versions " . implode(" and ", Vocabulary::VERSIONS));
         }
         if (isset($spec["title"]) && !is_string($spec["title"])) {
             $this->error("title", "must be a string");
@@ -353,7 +353,7 @@ class Validator
                     if (isset($o["label"]) && !is_string($o["label"])) {
                         $this->error("$path.options.label", "must be the column holding each choice's label");
                     }
-                    $this->checkKeys("$path.options", $o, array("data", "value", "label"));
+                    $this->checkKeys("$path.options", $o, Vocabulary::OPTION_KEYS);
                 } elseif (!$this->isList($o) || !$o) {
                     $this->error("$path.options", "must be a list of choices, e.g. [5, 10, 20] or [{\"value\": \"S\", \"label\": \"Shipped\"}], or {\"data\": store, \"value\": column}");
                 } else {
@@ -493,7 +493,7 @@ class Validator
             $this->error($path, "must be an object with \"source\" (+ \"query\" or \"dataset\"), \"rows\" or \"join\"");
             return;
         }
-        $this->checkKeys($path, $def, array("source", "query", "dataset", "params", "rows", "join", "steps", "note"));
+        $this->checkKeys($path, $def, Vocabulary::STORE_KEYS);
         $kinds = array_values(array_intersect(array("source", "dataset", "rows", "join"), array_keys($def)));
         if (count($kinds) !== 1) {
             $this->error($path, "needs exactly one of \"source\" (with an optional \"query\"), \"dataset\", \"rows\" or \"join\"");
@@ -999,7 +999,7 @@ class Validator
             $this->error("$path.drill", "must be {\"set\": {param: column of the clicked row}, \"clear\": [params]}, e.g. {\"set\": {\"year\": \"year\"}, \"clear\": [\"month\"]}");
             return;
         }
-        $this->checkKeys("$path.drill", $drill, array("set", "clear"));
+        $this->checkKeys("$path.drill", $drill, Vocabulary::DRILL_KEYS);
         foreach ($drill["set"] as $name => $column) {
             if ($this->declared("$path.drill.set.$name", $name) && !is_string($column)) {
                 $this->error("$path.drill.set.$name", "must be the column of the clicked row whose value the param takes");

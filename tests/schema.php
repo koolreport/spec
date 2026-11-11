@@ -1,12 +1,14 @@
 <?php
 /**
- * The JSON Schema (schema/report-spec.schema.json) and the code list the same names: steps, param types and keys,
- * controls, operators, aggregates, buckets, cases, joins, export formats. Included by tests/run.php.
+ * The JSON Schema (schema/report-spec.schema.json) is the one source of the spec language: src/Vocabulary.php (the
+ * names the code uses) and the reference blocks of docs/SPEC.md are generated from it by generate.php. Included by
+ * tests/run.php.
  */
 
 use koolreport\spec\Form;
 use koolreport\spec\Params;
 use koolreport\spec\Registry;
+use koolreport\spec\Vocabulary;
 
 // Command line only: when vendor/ is under a web root, a request for this file gets an empty 404
 if (PHP_SAPI !== "cli") {
@@ -14,39 +16,34 @@ if (PHP_SAPI !== "cli") {
     exit;
 }
 
-$schema = json_decode(file_get_contents(__DIR__ . "/../schema/report-spec.schema.json"), true);
-$steps = $schema['$defs']["steps"]["items"]["properties"];
-$param = $schema["properties"]["params"]["additionalProperties"]["properties"];
-$node = function ($key) use ($schema) {
-    foreach ($schema['$defs']["node"]["oneOf"] as $n) {
-        if (isset($n["properties"][$key])) {
-            return $n["properties"][$key];
-        }
-    }
-    return null;
+$root = dirname(__DIR__);
+$generate = function ($dir, $args = "") {
+    exec(escapeshellarg(PHP_BINARY) . " " . escapeshellarg("$dir/generate.php") . " $args 2>&1", $out, $code);
+    return array($code, implode("\n", $out));
 };
-$store = function ($key) use ($schema) {
-    foreach ($schema['$defs']["store"]["oneOf"] as $s) {
-        if (isset($s["properties"][$key])) {
-            return $s["properties"][$key];
-        }
-    }
-    return null;
-};
-$same = function ($label, $inSchema, $inCode) {
-    $a = array_values($inSchema);
-    $b = array_values($inCode);
-    sort($a);
-    sort($b);
-    check("schema = code: $label", $a === $b, "schema " . json_encode($a) . " | code " . json_encode($b));
-};
-$same("step names", array_diff(array_keys($steps), array("note")), array_keys(Registry::$steps));
-$same("param types", $param["type"]["enum"], Params::$types);
-$same("param keys", array_keys($param), Params::$keys);
-$same("controls", $param["control"]["enum"], array_unique(call_user_func_array("array_merge", array_values(Form::$controls))));
-$same("filter operators", $steps["filter"]["items"]["prefixItems"][1]["enum"], Registry::$filterOperators);
-$same("aggregates", $steps["aggregate"]["additionalProperties"]["prefixItems"][0]["enum"], Registry::$aggregates);
-$same("time buckets", $steps["timeBucket"]["additionalProperties"]["enum"], Registry::$timeBuckets);
-$same("text cases", $steps["textCase"]["propertyNames"]["enum"], Registry::$cases);
-$same("join types", $store("join")["properties"]["type"]["enum"], array_keys(Registry::$joins));
-$same("export formats", $node("export")["items"]["enum"], array_keys(Registry::$exportFormats));
+list($code, $out) = $generate($root, "--check");
+check("schema is the source: src/Vocabulary.php and docs/SPEC.md are generated from it and up to date", $code === 0, $out);
+check("the code reads the generated names", Registry::$steps === Vocabulary::STEPS && Registry::$filterOperators === Vocabulary::FILTER_OPERATORS
+    && Params::$keys === Vocabulary::PARAM_KEYS && Form::$controls === Vocabulary::CONTROLS);
+
+// A value added to the schema without its x- entry stops the generation: planted in a copy
+$tmp = sys_get_temp_dir() . "/koolreport-spec-schema-" . getmypid();
+foreach (array("generate.php", "schema/report-spec.schema.json", "docs/SPEC.md", "src/Vocabulary.php") as $file) {
+    @mkdir(dirname("$tmp/$file"), 0777, true);
+    copy("$root/$file", "$tmp/$file");
+}
+$schema = json_decode(file_get_contents("$tmp/schema/report-spec.schema.json"), true);
+$schema['$defs']["steps"]["items"]["properties"]["filter"]["items"]["prefixItems"][1]["enum"][] = "like";
+file_put_contents("$tmp/schema/report-spec.schema.json", json_encode($schema));
+list($code, $out) = $generate($tmp);
+check("an operator without its phrase (x-phrases) stops the generation", $code === 1 && strpos($out, "no entry for \"like\"") !== false, $out);
+exec("rm -r " . escapeshellarg($tmp));
+
+// Format version 1 (spec 1.0); version 0, or none, is read the same
+$v1 = mutate($valid, "version", 1);
+$v2 = mutate($valid, "version", 2);
+$none = $valid;
+unset($none["version"]);
+check("version 1, 0 and none are valid", !errorsFor($v1, $options) && !errorsFor($valid, $options) && !errorsFor($none, $options),
+    json_encode(array(errorsFor($v1, $options), errorsFor($valid, $options), errorsFor($none, $options))));
+check("version 2 is refused, naming the versions read", hasError(errorsFor($v2, $options), "version", "reads spec versions 0 and 1"), json_encode(errorsFor($v2, $options)));

@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "title": "Sales",
   "about": {
     "purpose": "Sales by year; click a year for its months, a month for its orders",

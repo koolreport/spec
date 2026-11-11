@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.koolreport.com/schemas/report-spec-v0.json",
-  "title": "KoolReport report spec, version 0",
+  "$id": "https://www.koolreport.com/schemas/report-spec-v1.json",
+  "title": "KoolReport report spec, version 1",
   "description": "See docs/SPEC.md. The runtime validator (koolreport\\spec\\Validator) also checks names, references and expressions.",
   "type": "object",
   "required": [
@@ -14,10 +14,15 @@
       "type": "string"
     },
     "version": {
-      "const": 0
+      "enum": [
+        0,
+        1
+      ],
+      "x-doc": "`1`; `0` (or no `version`) is read the same"
     },
     "title": {
-      "type": "string"
+      "type": "string",
+      "x-doc": "shown as the page heading; `{param}` is replaced by the param's value"
     },
     "about": {
       "type": "object",
@@ -43,7 +48,8 @@
           }
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-doc": "`{\"purpose\": ..., \"request\": ..., \"definitions\": {\"term\": \"meaning\"}, \"assumptions\": [...]}`, shown folded under the title"
     },
     "params": {
       "type": "object",
@@ -63,13 +69,20 @@
               "date",
               "dateRange",
               "list"
-            ]
+            ],
+            "x-phrases": {
+              "date": "`\"YYYY-MM-DD\"`",
+              "dateRange": "start and end dates",
+              "list": "several values"
+            }
           },
           "label": {
-            "type": "string"
+            "type": "string",
+            "x-doc": "shown on its control; params without a label are not in the form (set from the URL or PHP only)"
           },
           "default": {
-            "description": "A value of the type; for date/dateRange also a relative date (\"last 12 months\", \"current quarter\", \"year to date\"); \"all\" with allowAll"
+            "description": "A value of the type; for date/dateRange also a relative date (\"last 12 months\", \"current quarter\", \"year to date\"); \"all\" with allowAll",
+            "x-doc": "a value of the type; a relative date for `date`/`dateRange`; `\"all\"` with `allowAll`. Give every param a default, so the report shows something before anyone chooses"
           },
           "options": {
             "oneOf": [
@@ -128,17 +141,20 @@
                 },
                 "additionalProperties": false
               }
-            ]
+            ],
+            "x-doc": "the allowed values: `[5, 10, 20]`, `[{\"value\": \"S\", \"label\": \"Small\"}]`, or from a data store: `{\"data\": \"countries\", \"value\": \"country\", \"label\": \"countryName\"}`"
           },
           "allowAll": {
-            "type": "boolean"
+            "type": "boolean",
+            "x-doc": "adds \"All\": the param then means \"no restriction\" (see below)"
           },
           "dependsOn": {
             "type": "array",
             "minItems": 1,
             "items": {
               "type": "string"
-            }
+            },
+            "x-doc": "params the `options` store reads, e.g. a city list that follows the country. Changing them reloads the choices; a value no longer among them goes back to the default"
           },
           "min": {
             "oneOf": [
@@ -149,6 +165,10 @@
                 "type": "string",
                 "description": "YYYY-MM-DD or a relative date: today, yesterday, \"3 days ago\", \"start of current month\""
               }
+            ],
+            "x-doc": "for numbers, and for dates (relative dates work)",
+            "x-doc-also": [
+              "max"
             ]
           },
           "max": {
@@ -172,7 +192,38 @@
               "checkbox",
               "date",
               "dateRange"
-            ]
+            ],
+            "x-doc": "instead of the automatic one: `text` `number` `select` `radio` `checkboxes` (`select`/`radio`/`checkboxes` need `options`)",
+            "x-controls": {
+              "string": [
+                "text",
+                "select",
+                "radio"
+              ],
+              "number": [
+                "number",
+                "select",
+                "radio"
+              ],
+              "integer": [
+                "number",
+                "select",
+                "radio"
+              ],
+              "list": [
+                "select",
+                "checkboxes"
+              ],
+              "boolean": [
+                "checkbox"
+              ],
+              "date": [
+                "date"
+              ],
+              "dateRange": [
+                "dateRange"
+              ]
+            }
           },
           "note": {
             "type": "string",
@@ -180,7 +231,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "x-doc": "the report's inputs (below)"
     },
     "data": {
       "type": "object",
@@ -190,14 +242,16 @@
       },
       "additionalProperties": {
         "$ref": "#/$defs/store"
-      }
+      },
+      "x-doc": "data store name => definition (below)"
     },
     "layout": {
       "type": "array",
       "minItems": 1,
       "items": {
         "$ref": "#/$defs/node"
-      }
+      },
+      "x-doc": "list of nodes, rendered in order (below)"
     }
   },
   "$defs": {
@@ -232,11 +286,52 @@
               "type": "array",
               "minItems": 3,
               "prefixItems": [
-                {"type": "string"},
-                {"enum": ["=", "!=", ">", ">=", "<", "<=", "contain", "notContain", "startWith", "notStartWith", "endWith", "notEndWith", "between", "notBetween", "in", "notIn"]}
+                {
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contain",
+                    "notContain",
+                    "startWith",
+                    "notStartWith",
+                    "endWith",
+                    "notEndWith",
+                    "between",
+                    "notBetween",
+                    "in",
+                    "notIn"
+                  ],
+                  "x-phrases": {
+                    "=": "is",
+                    "!=": "is not",
+                    ">": "is more than",
+                    ">=": "is at least",
+                    "<": "is less than",
+                    "<=": "is at most",
+                    "contain": "contains",
+                    "notContain": "does not contain",
+                    "startWith": "starts with",
+                    "notStartWith": "does not start with",
+                    "endWith": "ends with",
+                    "notEndWith": "does not end with",
+                    "between": "is between",
+                    "notBetween": "is not between",
+                    "in": "is one of",
+                    "notIn": "is not one of"
+                  }
+                }
               ]
             },
-            "description": "Conditions [column, operator, value]; the value may be \"@param\" (the condition is dropped when the param is All or empty); [column, \"between\", \"@range\"] for a dateRange"
+            "description": "Conditions [column, operator, value]; the value may be \"@param\" (the condition is dropped when the param is All or empty); [column, \"between\", \"@range\"] for a dateRange",
+            "x-doc": "`[[\"qty\", \">\", 0], [\"line\", \"in\", [\"Ships\", \"Trains\"]]]`; operators `{list:operators}`",
+            "x-process": "koolreport\\processes\\Filter"
           },
           "group": {
             "type": "object",
@@ -263,7 +358,9 @@
                 "$ref": "#/$defs/columns"
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-doc": "`{\"by\": \"country\" or [\"country\", \"city\"], \"sum\": [\"amount\"], \"count\": [\"id\"], \"avg\": [...], \"min\": [...], \"max\": [...]}`; aggregated columns keep their names",
+            "x-process": "koolreport\\processes\\Group"
           },
           "sort": {
             "type": "object",
@@ -272,7 +369,9 @@
                 "asc",
                 "desc"
               ]
-            }
+            },
+            "x-doc": "`{\"amount\": \"desc\", \"name\": \"asc\"}`",
+            "x-process": "koolreport\\processes\\Sort"
           },
           "limit": {
             "oneOf": [
@@ -293,38 +392,52 @@
                 "pattern": "^@[A-Za-z_][A-Za-z0-9_]*$",
                 "description": "an integer param"
               }
-            ]
+            ],
+            "x-doc": "`10`, `[10, 20]` for 10 rows after skipping 20, or `\"@top\"` (an integer param)",
+            "x-process": "koolreport\\processes\\Limit"
           },
           "calculate": {
             "type": "object",
             "additionalProperties": {
               "type": "string",
               "description": "expression"
-            }
+            },
+            "x-doc": "`{\"margin\": \"MSRP - buyPrice\", \"label\": \"first & ' ' & last\"}`: expressions (below)",
+            "x-process": "koolreport\\processes\\CalculatedColumn"
           },
           "meta": {
             "type": "object",
             "additionalProperties": {
               "type": "object"
-            }
+            },
+            "x-doc": "`{\"amount\": {\"type\": \"number\", \"prefix\": \"$\", \"decimals\": 2}}`: column settings",
+            "x-process": "koolreport\\processes\\ColumnMeta"
           },
           "rename": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
-            }
+            },
+            "x-doc": "`{\"customerName\": \"Customer\"}`",
+            "x-process": "koolreport\\processes\\ColumnRename"
           },
           "only": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "x-doc": "`[\"name\", \"amount\"]`",
+            "x-doc-also": [
+              "remove"
+            ],
+            "x-process": "koolreport\\processes\\OnlyColumn"
           },
           "remove": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "x-process": "koolreport\\processes\\RemoveColumn"
           },
           "timeBucket": {
             "type": "object",
@@ -340,8 +453,22 @@
                 "dayofmonth",
                 "monthofyear",
                 "hour"
-              ]
-            }
+              ],
+              "x-phrases": {
+                "date": "its date",
+                "week": "its week",
+                "month": "its month",
+                "quarter": "its quarter",
+                "year": "its year",
+                "hourofday": "its hour of the day",
+                "dayofweek": "its day of the week",
+                "dayofmonth": "its day of the month",
+                "monthofyear": "its month of the year",
+                "hour": "its hour"
+              }
+            },
+            "x-doc": "`{\"orderDate\": \"month\"}`; `{list:buckets}`",
+            "x-process": "koolreport\\processes\\TimeBucket"
           },
           "numberRange": {
             "type": "object",
@@ -358,25 +485,33 @@
                   ]
                 }
               }
-            }
+            },
+            "x-doc": "`{\"creditLimit\": {\"low\": [null, 50000], \"high\": [50000, null]}}`: `[from, to)`, `null` = open end",
+            "x-process": "koolreport\\processes\\NumberRange"
           },
           "valueMap": {
             "type": "object",
             "additionalProperties": {
               "type": "object"
-            }
+            },
+            "x-doc": "`{\"status\": {\"Shipped\": \"Delivered\"}}`",
+            "x-process": "koolreport\\processes\\ValueMap"
           },
           "accumulate": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
-            }
+            },
+            "x-doc": "`{\"runningTotal\": \"sales\"}`: running total",
+            "x-process": "koolreport\\processes\\AccumulativeColumn"
           },
           "difference": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
-            }
+            },
+            "x-doc": "`{\"change\": \"sales\"}`: change from the previous row",
+            "x-process": "koolreport\\processes\\DifferenceColumn"
           },
           "pivot": {
             "type": "object",
@@ -393,14 +528,18 @@
               "aggregates": {
                 "type": "object"
               }
-            }
+            },
+            "x-doc": "`{\"rows\": [\"year\"], \"columns\": [\"productLine\"], \"aggregates\": {\"sum\": [\"sales\"]}}` (koolreport/pivot)",
+            "x-process": "koolreport\\pivot\\processes\\Pivot"
           },
           "cube": {
             "type": "object",
             "required": [
               "row",
               "column"
-            ]
+            ],
+            "x-doc": "`{\"row\": \"country\", \"column\": \"status\", \"count\": \"orderNumber\"}` (koolreport/cube)",
+            "x-process": "koolreport\\cube\\processes\\Cube"
           },
           "note": {
             "type": "string",
@@ -411,14 +550,18 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "new column => column to copy"
+            "description": "new column => column to copy",
+            "x-doc": "`{\"original\": \"amount\"}`: a new column with the values of another",
+            "x-process": "koolreport\\processes\\CopyColumn"
           },
           "rowNumber": {
             "type": "object",
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "new column => first number"
+            "description": "new column => first number",
+            "x-doc": "`{\"rank\": 1}`: the row number, starting at 1",
+            "x-process": "koolreport\\processes\\RowNumColumn"
           },
           "textCase": {
             "type": "object",
@@ -443,14 +586,18 @@
                   "minItems": 1
                 }
               ]
-            }
+            },
+            "x-doc": "`{\"upper\": [\"code\"], \"first-cap\": [\"name\"]}`; cases {codes:cases}",
+            "x-process": "koolreport\\processes\\StringCase"
           },
           "trim": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "minItems": 1
+            "minItems": 1,
+            "x-doc": "`[\"name\", \"city\"]`: removes spaces around the values",
+            "x-process": "koolreport\\processes\\StringTrim"
           },
           "dateFormat": {
             "type": "object",
@@ -476,7 +623,9 @@
                 }
               ]
             },
-            "description": "column => PHP date format"
+            "description": "column => PHP date format",
+            "x-doc": "`{\"orderDate\": \"d/m/Y\"}` or `{\"orderDate\": {\"from\": \"Y-m-d H:i:s\", \"to\": \"d/m/Y\"}}` (PHP date formats)",
+            "x-process": "koolreport\\processes\\DateTimeFormat"
           },
           "numberBucket": {
             "type": "object",
@@ -511,7 +660,9 @@
               },
               "additionalProperties": false
             },
-            "description": "column => buckets"
+            "description": "column => buckets",
+            "x-doc": "`{\"amount\": {\"step\": 1000, \"formatString\": \"{from} - {to}\", \"prefix\": \"$\"}}`: values into ranges of a fixed step",
+            "x-process": "koolreport\\processes\\NumberBucket"
           },
           "aggregate": {
             "type": "object",
@@ -534,7 +685,9 @@
               "minItems": 2,
               "maxItems": 2
             },
-            "description": "new column => [aggregate, column]"
+            "description": "new column => [aggregate, column]",
+            "x-doc": "`{\"share\": [\"sum\", \"amount\"]}`: a column holding an aggregate over all rows (e.g. to compute a share)",
+            "x-process": "koolreport\\processes\\AggregatedColumn"
           },
           "appendRows": {
             "oneOf": [
@@ -548,7 +701,9 @@
                 },
                 "minItems": 1
               }
-            ]
+            ],
+            "x-doc": "`{\"region\": \"Total\", \"amount\": 0}` or a list of rows, added at the end",
+            "x-process": "koolreport\\processes\\AppendRow"
           }
         },
         "additionalProperties": {
@@ -582,7 +737,17 @@
               "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-rows": [
+            [
+              "a data source, piped as is (CSV, array sources)",
+              "`{\"source\": \"sales_csv\"}`"
+            ],
+            [
+              "a query on a data source",
+              "`{\"source\": \"shop\", \"query\": \"SELECT ... WHERE year = :year\", \"params\": {\":year\": \"@year\"}}`"
+            ]
+          ]
         },
         {
           "required": [
@@ -603,7 +768,9 @@
               "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-doc": "a registered dataset (SQL defined in PHP)",
+          "x-example": "`{\"dataset\": \"sales_by_line\", \"params\": {\":year\": \"@year\"}}`"
         },
         {
           "required": [
@@ -625,7 +792,9 @@
               "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-doc": "inline rows",
+          "x-example": "`{\"rows\": [{\"region\": \"North\", \"sales\": 120500}, {\"region\": \"South\", \"sales\": 98750}]}`"
         },
         {
           "required": [
@@ -655,7 +824,19 @@
                     "left",
                     "right",
                     "full"
-                  ]
+                  ],
+                  "x-process": {
+                    "inner": "koolreport\\processes\\Join",
+                    "left": "koolreport\\processes\\LeftJoin",
+                    "right": "koolreport\\processes\\RightJoin",
+                    "full": "koolreport\\processes\\FullJoin"
+                  },
+                  "x-phrases": {
+                    "inner": "",
+                    "left": "every left row",
+                    "right": "every right row",
+                    "full": "every row of both"
+                  }
                 }
               },
               "additionalProperties": false
@@ -668,7 +849,9 @@
               "description": "Why this is here, for people reading the spec; shown by the explanation"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-doc": "a join of two other stores",
+          "x-example": "`{\"join\": {\"left\": \"targets\", \"right\": \"actuals\", \"on\": {\"productLine\": \"productLine\"}, \"type\": \"inner\"}}`"
         }
       ]
     },
@@ -691,7 +874,8 @@
               "$ref": "#/$defs/when"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-example": "`{\"heading\": \"Sales {period}\"}`"
         },
         {
           "type": "object",
@@ -710,7 +894,8 @@
               "$ref": "#/$defs/when"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-example": "`{\"text\": \"Figures in USD.\"}`"
         },
         {
           "type": "object",
@@ -736,7 +921,8 @@
               "$ref": "#/$defs/when"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-example": "`{\"form\": [\"period\", \"status\"], \"submit\": \"Show\"}`"
         },
         {
           "type": "object",
@@ -746,7 +932,26 @@
           "properties": {
             "widget": {
               "type": "string",
-              "description": "Table, Card, DataTables, PivotTable, or prefix.ClassName (google, koolphp, chartjs, apexcharts, echarts, d3, morris, sparklines, datagrid, pivot, amazing)"
+              "description": "Table, Card, DataTables, PivotTable, or prefix.ClassName (google, koolphp, chartjs, apexcharts, echarts, d3, morris, sparklines, datagrid, pivot, amazing)",
+              "x-prefixes": {
+                "google": "koolreport\\widgets\\google\\",
+                "koolphp": "koolreport\\widgets\\koolphp\\",
+                "chartjs": "koolreport\\chartjs\\",
+                "apexcharts": "koolreport\\apexcharts\\",
+                "echarts": "koolreport\\echarts\\",
+                "d3": "koolreport\\d3\\",
+                "morris": "koolreport\\morris_chart\\",
+                "sparklines": "koolreport\\sparklines\\",
+                "datagrid": "koolreport\\datagrid\\",
+                "pivot": "koolreport\\pivot\\widgets\\",
+                "amazing": "koolreport\\amazing\\"
+              },
+              "x-names": {
+                "Table": "koolreport\\widgets\\koolphp\\Table",
+                "Card": "koolreport\\widgets\\koolphp\\Card",
+                "DataTables": "koolreport\\datagrid\\DataTables",
+                "PivotTable": "koolreport\\pivot\\widgets\\PivotTable"
+              }
             },
             "data": {
               "type": "string"
@@ -781,7 +986,8 @@
               "additionalProperties": false,
               "description": "Clicking an item sets params from its row (Table, google.* charts)"
             }
-          }
+          },
+          "x-example": "`{\"widget\": \"google.PieChart\", \"data\": \"sales\", \"title\": \"...\", \"columns\": {...}, \"options\": {...}}`"
         },
         {
           "type": "object",
@@ -799,7 +1005,8 @@
             "when": {
               "$ref": "#/$defs/when"
             }
-          }
+          },
+          "x-example": "`{\"extension\": \"orgChart\", \"data\": \"staff\"}`: a section rendered by PHP the developer registered (see Extensions)"
         },
         {
           "type": "object",
@@ -824,7 +1031,8 @@
               "$ref": "#/$defs/when"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-example": "`{\"breadcrumb\": [\"year\", \"month\"], \"root\": \"All years\"}`: the path down a drill, with links back up"
         },
         {
           "type": "object",
@@ -839,7 +1047,11 @@
                 "enum": [
                   "csv",
                   "xlsx"
-                ]
+                ],
+                "x-labels": {
+                  "csv": "CSV",
+                  "xlsx": "Excel"
+                }
               },
               "minItems": 1,
               "description": "Download formats: csv (built in), xlsx (KoolReport Pro koolreport/excel)"
@@ -868,7 +1080,8 @@
               "$ref": "#/$defs/when"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-example": "`{\"export\": [\"csv\", \"xlsx\"], \"data\": \"orders\", \"label\": \"Download\"}`: download links (see Export)"
         }
       ]
     },

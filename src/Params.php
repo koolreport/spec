@@ -24,8 +24,8 @@ namespace koolreport\spec;
 
 class Params
 {
-    public static $types = array("string", "number", "integer", "boolean", "date", "dateRange", "list");
-    public static $keys = array("type", "label", "default", "options", "allowAll", "dependsOn", "min", "max", "control", "note");
+    public static $types = Vocabulary::PARAM_TYPES;
+    public static $keys = Vocabulary::PARAM_KEYS;
 
     protected $defs;
     protected $today;

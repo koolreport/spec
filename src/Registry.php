@@ -18,79 +18,32 @@ class Registry
     /**
      * Widget name prefixes: "google.PieChart" => koolreport\widgets\google\PieChart
      */
-    public static $widgetPrefixes = array(
-        "google" => "koolreport\\widgets\\google\\",
-        "koolphp" => "koolreport\\widgets\\koolphp\\",
-        "chartjs" => "koolreport\\chartjs\\",
-        "apexcharts" => "koolreport\\apexcharts\\",
-        "echarts" => "koolreport\\echarts\\",
-        "d3" => "koolreport\\d3\\",
-        "morris" => "koolreport\\morris_chart\\",
-        "sparklines" => "koolreport\\sparklines\\",
-        "datagrid" => "koolreport\\datagrid\\",
-        "pivot" => "koolreport\\pivot\\widgets\\",
-        "amazing" => "koolreport\\amazing\\",
-    );
+    public static $widgetPrefixes = Vocabulary::WIDGET_PREFIXES;
 
     /**
      * Bare widget names
      */
-    public static $widgetNames = array(
-        "Table" => "koolreport\\widgets\\koolphp\\Table",
-        "Card" => "koolreport\\widgets\\koolphp\\Card",
-        "DataTables" => "koolreport\\datagrid\\DataTables",
-        "PivotTable" => "koolreport\\pivot\\widgets\\PivotTable",
-    );
+    public static $widgetNames = Vocabulary::WIDGET_NAMES;
 
     /**
      * Pipeline steps: step name => process class
      */
-    public static $steps = array(
-        "filter" => "koolreport\\processes\\Filter",
-        "group" => "koolreport\\processes\\Group",
-        "sort" => "koolreport\\processes\\Sort",
-        "limit" => "koolreport\\processes\\Limit",
-        "calculate" => "koolreport\\processes\\CalculatedColumn",
-        "meta" => "koolreport\\processes\\ColumnMeta",
-        "rename" => "koolreport\\processes\\ColumnRename",
-        "only" => "koolreport\\processes\\OnlyColumn",
-        "remove" => "koolreport\\processes\\RemoveColumn",
-        "timeBucket" => "koolreport\\processes\\TimeBucket",
-        "numberRange" => "koolreport\\processes\\NumberRange",
-        "valueMap" => "koolreport\\processes\\ValueMap",
-        "accumulate" => "koolreport\\processes\\AccumulativeColumn",
-        "difference" => "koolreport\\processes\\DifferenceColumn",
-        "copy" => "koolreport\\processes\\CopyColumn",
-        "rowNumber" => "koolreport\\processes\\RowNumColumn",
-        "textCase" => "koolreport\\processes\\StringCase",
-        "trim" => "koolreport\\processes\\StringTrim",
-        "dateFormat" => "koolreport\\processes\\DateTimeFormat",
-        "numberBucket" => "koolreport\\processes\\NumberBucket",
-        "aggregate" => "koolreport\\processes\\AggregatedColumn",
-        "appendRows" => "koolreport\\processes\\AppendRow",
-        "pivot" => "koolreport\\pivot\\processes\\Pivot",
-        "cube" => "koolreport\\cube\\processes\\Cube",
-    );
+    public static $steps = Vocabulary::STEPS;
 
     /**
      * Join types and their process
      */
-    public static $joins = array(
-        "inner" => "koolreport\\processes\\Join",
-        "left" => "koolreport\\processes\\LeftJoin",
-        "right" => "koolreport\\processes\\RightJoin",
-        "full" => "koolreport\\processes\\FullJoin",
-    );
+    public static $joins = Vocabulary::JOINS;
 
-    public static $cases = array("upper", "lower", "first-cap", "all-cap");
+    public static $cases = Vocabulary::CASES;
 
-    public static $timeBuckets = array("date", "week", "month", "quarter", "year", "hourofday", "dayofweek", "dayofmonth", "monthofyear", "hour");
-    public static $filterOperators = array("=", "!=", ">", ">=", "<", "<=", "contain", "notContain", "startWith", "notStartWith", "endWith", "notEndWith", "between", "notBetween", "in", "notIn");
-    public static $aggregates = array("sum", "count", "avg", "min", "max");
+    public static $timeBuckets = Vocabulary::TIME_BUCKETS;
+    public static $filterOperators = Vocabulary::FILTER_OPERATORS;
+    public static $aggregates = Vocabulary::AGGREGATES;
     /**
      * Export formats and their names on download links: csv built in, xlsx with KoolReport Pro (koolreport/excel)
      */
-    public static $exportFormats = array("csv" => "CSV", "xlsx" => "Excel");
+    public static $exportFormats = Vocabulary::EXPORT_FORMATS;
 
     /**
      * The client event a widget fires when an item is clicked, with the clicked row's index in

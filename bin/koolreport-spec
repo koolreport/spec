@@ -1,17 +1,11 @@
 #!/usr/bin/env php
 <?php
 /**
- * Command line tools for koolreport/spec.
+ * Command line tools for koolreport/spec: explain, inputs and eject, defined in ../commands.php (usage and
+ * description, also used by koolreport/mcp's `koolreport spec ...` and its spec tools).
  *
- *   koolreport-spec explain report.json [--html]    what the report does, in plain language
- *   koolreport-spec inputs report.json              its inputs as JSON Schema (choices listed in the spec;
- *                                                    choices from data only from a running report)
- *   koolreport-spec eject report.json ClassName [dir] the report as KoolReport PHP: ClassName.php,
- *                                                    ClassName.view.php and index.php (dir: current)
- *       --framework=laravel  app/Reports/ClassName.php (+ view), a controller, a Blade view and the route
- *                            to add; dir is the Laravel app (default: current)
- *
- * With koolreport/mcp installed, the same commands are `koolreport spec explain|inputs|eject`.
+ *   koolreport-spec explain report.json [--html]
+ *   koolreport-spec eject report.json ClassName [dir] [--framework=laravel]
  */
 // The project's autoloader: installed with Composer, this file is vendor/koolreport/spec/bin/koolreport-spec.
 // KOOLREPORT_AUTOLOAD=/path/to/vendor/autoload.php for any other layout.
@@ -30,9 +24,13 @@ $positional = array_values(array_filter($args, function ($a) { return $a[0] !== 
 $file = isset($positional[0]) ? $positional[0] : null;
 // Called through `koolreport spec`, usage names that command.
 $name = getenv("KOOLREPORT_SPEC_COMMAND") ?: "koolreport-spec";
-if (!in_array($command, array("explain", "inputs", "eject"), true) || $file === null || ($command === "eject" && !isset($positional[1]))) {
-    fwrite(STDERR, "usage: $name explain <spec.json> [--html]\n       $name inputs <spec.json>\n"
-        . "       $name eject <spec.json> <ClassName> [dir] [--framework=laravel]\n");
+$commands = require __DIR__ . "/../commands.php";
+if ($command === null || !isset($commands[$command]) || $file === null || ($command === "eject" && !isset($positional[1]))) {
+    $usages = array();
+    foreach ($commands as $c) {
+        $usages[] = str_replace("{name}", $name, $c["usage"]);
+    }
+    fwrite(STDERR, "usage: " . implode("\n       ", $usages) . "\n");
     exit(1);
 }
 try {

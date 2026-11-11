@@ -1,5 +1,5 @@
 {
-  "version": 0,
+  "version": 1,
   "title": "Orders {period}",
   "about": {
     "purpose": "Orders in a period, filtered by status and customer location",

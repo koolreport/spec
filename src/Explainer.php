@@ -22,18 +22,9 @@ namespace koolreport\spec;
 
 class Explainer
 {
-    protected static $operators = array(
-        "=" => "is", "!=" => "is not", ">" => "is more than", ">=" => "is at least", "<" => "is less than",
-        "<=" => "is at most", "contain" => "contains", "notContain" => "does not contain", "startWith" => "starts with",
-        "notStartWith" => "does not start with", "endWith" => "ends with", "notEndWith" => "does not end with",
-        "between" => "is between", "notBetween" => "is not between", "in" => "is one of", "notIn" => "is not one of",
-    );
+    protected static $operators = Vocabulary::OPERATOR_PHRASES;
 
-    protected static $buckets = array(
-        "date" => "its date", "week" => "its week", "month" => "its month", "quarter" => "its quarter", "year" => "its year",
-        "hourofday" => "its hour of the day", "dayofweek" => "its day of the week", "dayofmonth" => "its day of the month",
-        "monthofyear" => "its month of the year", "hour" => "its hour",
-    );
+    protected static $buckets = Vocabulary::BUCKET_PHRASES;
 
     protected $spec;
 
