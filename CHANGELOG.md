@@ -44,6 +44,9 @@
 13. `koolreport-spec inputs report.json` prints the inputs as JSON Schema. With koolreport/mcp installed, the commands
     are also `koolreport spec explain|inputs|eject|check` (one `koolreport` command for every KoolReport tool);
     `koolreport-spec` stays for koolreport/spec on its own.
+14. Widget settings are checked against the options the widget reads (each package's `koolreport-options.json`,
+    `WidgetOptions`): a setting it does not read, and a value of a kind it does not work with (for options whose
+    type is verified, e.g. Table `"paging": false` turns paging on), are warnings.
 
 ## Version 0.2.0
 1. Params as the report's inputs: types `dateRange` and `date` with relative dates (`last 12 months`,

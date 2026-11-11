@@ -51,9 +51,10 @@ check("version 2 is refused, naming the versions read", hasError(errorsFor($v2, 
 // Widget settings: each package's koolreport-options.json says which options a widget reads (WidgetOptions)
 require_once __DIR__ . "/fixtures/options-package/Fixture.php";
 check("widget options: own and inherited, from the package's koolreport-options.json",
-    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\FixtureWidget") === array(array("columns", "showHeader", "name"), false));
+    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\FixtureWidget") === array(array("columns", "showHeader", "name"), false,
+        array("columns" => array("array", null), "showHeader" => array("bool", "Show the header row."))));
 check("widget options: an open class says so; an undescribed class is not checked",
-    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\OpenWidget") === array(array("name"), true)
+    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\OpenWidget") === array(array("name"), true, array())
     && \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\UndescribedWidget") === null);
 $lookup = function ($class) {
     return $class === "koolreport\\widgets\\koolphp\\Table" ? array(array("columns", "showHeader", "dataSource"), false) : null;
@@ -62,3 +63,16 @@ $typo = mutate($valid, "layout", array(array("widget" => "Table", "data" => "sal
 $result = \koolreport\spec\Validator::check($typo, $options, null, $lookup);
 check("a setting the widget does not read is a warning with the setting meant; the spec's own keys pass", !$result["errors"]
     && array_column($result["warnings"], "message") === array("Table has no setting \"colums\"; KoolReport ignores it. Did you mean \"columns\"?"), json_encode($result));
+$typed = function ($class) {
+    return $class === "koolreport\\widgets\\koolphp\\Table"
+        ? array(array("columns", "paging", "dataSource"), false, array("paging" => array("array|true", "false turns paging ON."), "columns" => array("array", null)))
+        : null;
+};
+$paging = function ($value) use ($valid, $options, $typed) {
+    $result = \koolreport\spec\Validator::check(mutate($valid, "layout", array(array("widget" => "Table", "data" => "sales", "paging" => $value))), $options, null, $typed);
+    return array_column($result["warnings"], "message");
+};
+check("a setting given a kind of value its widget does not work with is a warning, with the note",
+    $paging(false) === array("Table setting \"paging\" takes array|true, not false. false turns paging ON.")
+    && $paging("yes") === array("Table setting \"paging\" takes array|true, not a string. false turns paging ON.")
+    && $paging(true) === array() && $paging(array("pageSize" => 5)) === array(), json_encode(array($paging(false), $paging("yes"), $paging(true))));

@@ -26,8 +26,8 @@ class WidgetOptions
      *
      * @param string $class A widget class
      *
-     * @return array|null array(option names, open); null when the class, or a class it is built from, is not
-     *                    described (then nothing is checked)
+     * @return array|null array(option names, open, verified types: name => array(type, note or null)); null when
+     *                    the class, or a class it is built from, is not described (then nothing is checked)
      */
     public static function of($class)
     {
@@ -36,6 +36,7 @@ class WidgetOptions
         }
         $names = array();
         $open = false;
+        $types = array();
         $queue = array(new \ReflectionClass($class));
         $seen = array();
         while ($queue) {
@@ -49,6 +50,11 @@ class WidgetOptions
                 return null;
             }
             $names = array_merge($names, array_keys((array) $entry["options"]));
+            foreach ((array) $entry["options"] as $name => $o) {
+                if (isset($o["verifiedType"]) && !isset($types[$name])) {
+                    $types[$name] = array($o["verifiedType"], isset($o["typeNote"]) ? $o["typeNote"] : null);
+                }
+            }
             $open = $open || !empty($entry["open"]);
             if ($r->getParentClass()) {
                 $queue[] = $r->getParentClass();
@@ -57,7 +63,7 @@ class WidgetOptions
                 $queue[] = $trait;
             }
         }
-        return array(array_values(array_unique($names)), $open);
+        return array(array_values(array_unique($names)), $open, $types);
     }
 
     /**

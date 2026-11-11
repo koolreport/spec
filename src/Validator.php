@@ -35,8 +35,9 @@ class Validator
      * @param callable|null $classExists How to check that a class exists (default: class_exists,
      *                                   with autoloading). The MCP server passes a static index.
      * @param callable|null $widgetOptions The options a widget class reads: function ($class) returning
-     *                                   array(names, open) or null (default: WidgetOptions::of). The MCP
-     *                                   server passes a lookup over the installed koolreport-options.json files.
+     *                                   array(names, open[, verified types]) or null (default:
+     *                                   WidgetOptions::of). The MCP server passes a lookup over the installed
+     *                                   koolreport-options.json files.
      *
      * @return array List of array("path" => ..., "message" => ...); empty when valid
      */
@@ -682,8 +683,25 @@ class Validator
     protected function checkWidgetSettings($path, $node, $class)
     {
         $known = call_user_func($this->widgetOptions, $class);
-        if ($known === null || $known[1]) {
-            return;   // not described, or the widget reads its settings as a whole
+        if ($known === null) {
+            return;   // not described
+        }
+        // A setting with a verified type (the kinds of value the widget's code works with) given another kind
+        foreach (isset($known[2]) ? $known[2] : array() as $key => $type) {
+            if (!array_key_exists($key, $node) || in_array($key, Vocabulary::WIDGET_NODE_KEYS, true)) {
+                continue;
+            }
+            $v = $node[$key];
+            $kind = is_string($v) ? "a string" : (is_int($v) || is_float($v) ? "a number" : (is_bool($v) ? ($v ? "true" : "false") : (is_array($v) ? "an array" : null)));
+            $parts = explode("|", $type[0]);
+            $fits = $kind === null || in_array(preg_replace('/^an? /', "", $kind), $parts, true)
+                || is_bool($v) && in_array("bool", $parts, true) || is_string($v) && in_array("callable", $parts, true);
+            if (!$fits) {
+                $this->warning("$path.$key", "{$node["widget"]} setting \"$key\" takes {$type[0]}, not $kind" . ($type[1] !== null ? ". {$type[1]}" : ""));
+            }
+        }
+        if ($known[1]) {
+            return;   // the widget reads its settings as a whole
         }
         foreach (array_diff(array_keys($node), Vocabulary::WIDGET_NODE_KEYS, $known[0]) as $key) {
             $best = null;
