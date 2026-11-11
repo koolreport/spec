@@ -116,5 +116,6 @@ class Vocabulary
         'DataTables' => 'koolreport\\datagrid\\DataTables',
         'PivotTable' => 'koolreport\\pivot\\widgets\\PivotTable',
     );
+    const WIDGET_NODE_KEYS = array('widget', 'data', 'note', 'when', 'drill');
     const CONTROL_NAMES = array('text', 'select', 'radio', 'number', 'checkboxes', 'checkbox', 'date', 'dateRange');
 }

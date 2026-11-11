@@ -99,6 +99,8 @@ $vocabulary = array(
     "DRILL_KEYS" => array_keys($widget["drill"]["properties"]),
     "WIDGET_PREFIXES" => $widget["widget"]["x-prefixes"],
     "WIDGET_NAMES" => $widget["widget"]["x-names"],
+    // Keys of a widget node that are the spec's own; every other key is a setting of the widget
+    "WIDGET_NODE_KEYS" => array_keys($widget),
 );
 $controls = array();
 foreach ($vocabulary["CONTROLS"] as $type => $list) {

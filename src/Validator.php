@@ -24,6 +24,7 @@ class Validator
     protected $paramDefs = array();
     protected $options;
     protected $classExists;
+    protected $widgetOptions;
 
     /**
      * Validate a spec
@@ -33,12 +34,15 @@ class Validator
      *                                   source and dataset names are not checked.
      * @param callable|null $classExists How to check that a class exists (default: class_exists,
      *                                   with autoloading). The MCP server passes a static index.
+     * @param callable|null $widgetOptions The options a widget class reads: function ($class) returning
+     *                                   array(names, open) or null (default: WidgetOptions::of). The MCP
+     *                                   server passes a lookup over the installed koolreport-options.json files.
      *
      * @return array List of array("path" => ..., "message" => ...); empty when valid
      */
-    public static function validate($spec, $options = array(), $classExists = null)
+    public static function validate($spec, $options = array(), $classExists = null, $widgetOptions = null)
     {
-        $result = static::check($spec, $options, $classExists);
+        $result = static::check($spec, $options, $classExists, $widgetOptions);
         return $result["errors"];
     }
 
@@ -48,10 +52,11 @@ class Validator
      * @param array         $spec        The decoded spec
      * @param array         $options     As for validate()
      * @param callable|null $classExists As for validate()
+     * @param callable|null $widgetOptions As for validate()
      *
      * @return array array("errors" => list, "warnings" => list), each of array("path", "message")
      */
-    public static function check($spec, $options = array(), $classExists = null)
+    public static function check($spec, $options = array(), $classExists = null, $widgetOptions = null)
     {
         $v = new static();
         $v->spec = $spec;
@@ -59,6 +64,7 @@ class Validator
         $v->classExists = $classExists ?: function ($class, $base = null) {
             return class_exists($class) && ($base === null || is_a($class, $base, true));
         };
+        $v->widgetOptions = $widgetOptions ?: array("koolreport\\spec\\WidgetOptions", "of");
         $v->run();
         return array("errors" => $v->errors, "warnings" => $v->warnings);
     }
@@ -670,6 +676,29 @@ class Validator
     /**
      * An error for each key of $object that is not allowed
      */
+    /**
+     * Settings a widget does not read (KoolReport ignores them): warnings, with the setting probably meant
+     */
+    protected function checkWidgetSettings($path, $node, $class)
+    {
+        $known = call_user_func($this->widgetOptions, $class);
+        if ($known === null || $known[1]) {
+            return;   // not described, or the widget reads its settings as a whole
+        }
+        foreach (array_diff(array_keys($node), Vocabulary::WIDGET_NODE_KEYS, $known[0]) as $key) {
+            $best = null;
+            $bestDistance = 3;
+            foreach ($known[0] as $name) {
+                $d = levenshtein(strtolower($key), strtolower($name));
+                if ($d < $bestDistance) {
+                    $best = $name;
+                    $bestDistance = $d;
+                }
+            }
+            $this->warning("$path.$key", "{$node["widget"]} has no setting \"$key\"; KoolReport ignores it" . ($best !== null ? ". Did you mean \"$best\"?" : ""));
+        }
+    }
+
     protected function checkKeys($path, $object, $allowed)
     {
         foreach (array_keys($object) as $key) {
@@ -1074,6 +1103,9 @@ class Validator
         }
         if (isset($node["drill"]) && $class !== null) {
             $this->checkDrill($path, $node, $class);
+        }
+        if ($class !== null) {
+            $this->checkWidgetSettings($path, $node, $class);
         }
         // A Card may show a literal number; everything else reads a data store.
         $needsData = !($class === "koolreport\\widgets\\koolphp\\Card" && isset($node["value"]) && is_numeric($node["value"]));

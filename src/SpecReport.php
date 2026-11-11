@@ -836,7 +836,9 @@ class SpecReport extends \koolreport\KoolReport
     public function widgetParams($node)
     {
         $params = $node;
-        unset($params["widget"], $params["data"], $params["note"], $params["when"], $params["drill"]);
+        foreach (Vocabulary::WIDGET_NODE_KEYS as $key) {   // the spec's own keys; the rest are the widget's settings
+            unset($params[$key]);
+        }
         if (isset($node["drill"], $node["data"])) {
             $event = Registry::drillEvent(Registry::widgetClass($node["widget"]));
             $params["clientEvents"][$event] = static::drillHandler($node["drill"], $this->dataStore($node["data"])->data(), $event);

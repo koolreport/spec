@@ -47,3 +47,18 @@ unset($none["version"]);
 check("version 1, 0 and none are valid", !errorsFor($v1, $options) && !errorsFor($valid, $options) && !errorsFor($none, $options),
     json_encode(array(errorsFor($v1, $options), errorsFor($valid, $options), errorsFor($none, $options))));
 check("version 2 is refused, naming the versions read", hasError(errorsFor($v2, $options), "version", "reads spec versions 0 and 1"), json_encode(errorsFor($v2, $options)));
+
+// Widget settings: each package's koolreport-options.json says which options a widget reads (WidgetOptions)
+require_once __DIR__ . "/fixtures/options-package/Fixture.php";
+check("widget options: own and inherited, from the package's koolreport-options.json",
+    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\FixtureWidget") === array(array("columns", "showHeader", "name"), false));
+check("widget options: an open class says so; an undescribed class is not checked",
+    \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\OpenWidget") === array(array("name"), true)
+    && \koolreport\spec\WidgetOptions::of("koolreport\\spec\\test\\UndescribedWidget") === null);
+$lookup = function ($class) {
+    return $class === "koolreport\\widgets\\koolphp\\Table" ? array(array("columns", "showHeader", "dataSource"), false) : null;
+};
+$typo = mutate($valid, "layout", array(array("widget" => "Table", "data" => "sales", "colums" => array("a"), "showHeader" => false, "note" => "x")));
+$result = \koolreport\spec\Validator::check($typo, $options, null, $lookup);
+check("a setting the widget does not read is a warning with the setting meant; the spec's own keys pass", !$result["errors"]
+    && array_column($result["warnings"], "message") === array("Table has no setting \"colums\"; KoolReport ignores it. Did you mean \"columns\"?"), json_encode($result));

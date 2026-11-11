@@ -1,0 +1,8 @@
+{
+  "about": "Test fixture",
+  "classes": {
+    "koolreport\\spec\\test\\FixtureBase": {"options": {"name": {}}},
+    "koolreport\\spec\\test\\FixtureWidget": {"parent": "koolreport\\spec\\test\\FixtureBase", "options": {"columns": {}, "showHeader": {}}},
+    "koolreport\\spec\\test\\OpenWidget": {"parent": "koolreport\\spec\\test\\FixtureBase", "open": true, "options": {}}
+  }
+}
