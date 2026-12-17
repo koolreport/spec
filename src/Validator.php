@@ -18,6 +18,11 @@ class Validator
 {
     protected $errors = array();
     protected $warnings = array();
+    /**
+     * Ids of layout nodes and steps: path ("layout[2]", "data.sales.steps[0]") => id; errors and warnings under
+     * such a path name the id
+     */
+    protected $ids = array();
     /** "All matches nothing" warnings, decided once the layout is known: array(store, param, path, message) */
     protected $allWarnings = array();
     protected $spec;
@@ -60,7 +65,7 @@ class Validator
     public static function check($spec, $options = array(), $classExists = null, $widgetOptions = null)
     {
         $v = new static();
-        $v->spec = $spec;
+        $v->spec = Registry::withoutEditorKeys($spec);
         $v->options = $options;
         $v->classExists = $classExists ?: function ($class, $base = null) {
             return class_exists($class) && ($base === null || is_a($class, $base, true));
@@ -90,6 +95,8 @@ class Validator
      * @param array $sources Names of the configured data sources
      *
      * @return array List of array("path" => ..., "message" => ...)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function checkSourceNames($spec, $sources)
     {
@@ -104,12 +111,65 @@ class Validator
 
     protected function error($path, $message)
     {
-        $this->errors[] = array("path" => $path, "message" => $message);
+        $this->errors[] = $this->entry($path, $message);
     }
 
     protected function warning($path, $message)
     {
-        $this->warnings[] = array("path" => $path, "message" => $message);
+        $this->warnings[] = $this->entry($path, $message);
+    }
+
+    // array("path", "message"), with "id" when the path is in a node or step that has one
+    protected function entry($path, $message)
+    {
+        $entry = array("path" => $path, "message" => $message);
+        $best = "";
+        foreach ($this->ids as $prefix => $id) {
+            if (strlen($prefix) > strlen($best) && strpos($path, $prefix) === 0
+                && in_array(substr($path, strlen($prefix), 1), array("", ".", "["), true)) {
+                $best = $prefix;
+            }
+        }
+        if ($best !== "") {
+            $entry["id"] = $this->ids[$best];
+        }
+        return $entry;
+    }
+
+    /**
+     * The ids of layout nodes and steps: each a name, unique in the spec
+     */
+    protected function collectIds($spec)
+    {
+        $found = array();
+        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $i => $node) {
+            if (is_array($node) && array_key_exists("id", $node)) {
+                $found["layout[$i]"] = $node["id"];
+            }
+            foreach (is_array($node) && isset($node["row"]) && is_array($node["row"]) ? $node["row"] : array() as $j => $child) {
+                if (is_array($child) && array_key_exists("id", $child)) {
+                    $found["layout[$i].row[$j]"] = $child["id"];
+                }
+            }
+        }
+        foreach (isset($spec["data"]) && is_array($spec["data"]) ? $spec["data"] : array() as $store => $def) {
+            foreach (is_array($def) && isset($def["steps"]) && is_array($def["steps"]) ? $def["steps"] : array() as $i => $step) {
+                if (is_array($step) && array_key_exists("id", $step)) {
+                    $found["data.$store.steps[$i]"] = $step["id"];
+                }
+            }
+        }
+        $first = array();
+        foreach ($found as $path => $id) {
+            if (!is_string($id) || !preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/', $id)) {
+                $this->error("$path.id", "an id is a name: letters, digits, _ and -, starting with a letter (at most 64)");
+            } elseif (isset($first[$id])) {
+                $this->error("$path.id", "the id \"$id\" is already used at {$first[$id]}; ids are unique in the spec");
+            } else {
+                $first[$id] = $path;
+                $this->ids[$path] = $id;
+            }
+        }
     }
 
     protected function isList($v)
@@ -178,6 +238,7 @@ class Validator
             return;
         }
         $this->checkKeys("", $spec, Vocabulary::TOP_KEYS);
+        $this->collectIds($spec);
         if (isset($spec["version"]) && !in_array($spec["version"], Vocabulary::VERSIONS, true)) {
             $this->error("version", "this runtime reads spec versions " . implode(" and ", Vocabulary::VERSIONS));
         }
@@ -210,25 +271,118 @@ class Validator
         }
         $inForm = array();
         foreach ($layout as $i => $node) {
-            // "when" may go on any node: checked here, then the node is checked without it
-            if (is_array($node) && array_key_exists("when", $node)) {
-                $this->checkWhen("layout[$i].when", $node["when"]);
-                unset($node["when"]);
-            }
-            if (is_array($node) && isset($node["note"]) && !is_string($node["note"])) {
-                $this->error("layout[$i].note", "must be a text");
-            }
-            if (is_array($node) && array_key_exists("form", $node)) {
-                $this->checkForm("layout[$i]", $node, $inForm);
-            } elseif (is_array($node) && array_key_exists("breadcrumb", $node)) {
-                $this->checkBreadcrumb("layout[$i]", $node);
-            } elseif (is_array($node) && array_key_exists("export", $node)) {
-                $this->checkExport("layout[$i]", $node, array_keys($data));
+            if (is_array($node) && array_key_exists("row", $node)) {
+                $this->checkRow("layout[$i]", $node, $data, $inForm);
             } else {
-                $this->checkNode("layout[$i]", $node, array_keys($data));
+                $this->checkLayoutNode("layout[$i]", $node, $data, $inForm, null);
             }
         }
-        $this->decideAllWarnings($data, $layout);
+        $this->decideAllWarnings($data, Registry::layoutNodes($layout));
+    }
+
+    /**
+     * A layout node; $row is the "when" of the row it is in (array() when it has none), null outside a row
+     */
+    protected function checkLayoutNode($path, $node, $data, &$inForm, $row)
+    {
+        // "when", "id" and "span" may go on any node: checked here, then the node is checked without them
+        if (is_array($node) && array_key_exists("when", $node)) {
+            $this->checkWhen("$path.when", $node["when"]);
+            if (is_array($row) && is_array($node["when"])) {
+                foreach (array_intersect_key($node["when"], $row) as $param => $condition) {
+                    $this->error("$path.when.$param", "the row's \"when\" already names \"$param\"; put the condition on the row or on its nodes, not both");
+                }
+            }
+            unset($node["when"]);
+        }
+        if (is_array($node) && array_key_exists("span", $node)) {
+            if ($row === null) {
+                $this->error("$path.span", "only a node in a row has a span; put the node in a {\"row\": [...]}");
+            } elseif (!is_int($node["span"]) || $node["span"] < 1 || $node["span"] > 12) {
+                $this->error("$path.span", "a whole number from 1 to 12: the node's width in twelfths of the row");
+            }
+            unset($node["span"]);
+        }
+        if (is_array($node)) {
+            unset($node["id"]);   // checked by collectIds
+        }
+        if (is_array($node) && isset($node["note"]) && !is_string($node["note"])) {
+            $this->error("$path.note", "must be a text");
+        }
+        if (is_array($node) && array_key_exists("row", $node)) {
+            $this->error("$path.row", "a row holds nodes, not rows");
+        } elseif (is_array($node) && array_key_exists("form", $node)) {
+            $this->checkForm($path, $node, $inForm);
+        } elseif (is_array($node) && array_key_exists("breadcrumb", $node)) {
+            $this->checkBreadcrumb($path, $node);
+        } elseif (is_array($node) && array_key_exists("export", $node)) {
+            $this->checkExport($path, $node, array_keys($data));
+        } else {
+            $this->checkNode($path, $node, array_keys($data));
+            $this->checkPivotSource($path, $node, $data);
+        }
+    }
+
+    /**
+     * A PivotTable reads what a pivot step made: on any other store it fails in PHP. Its own settings
+     * (rowDimension, measures...) only choose how that result is shown. The other way round, a pivot
+     * step's result is an index other widgets cannot read: a cube step gives one column per value.
+     */
+    protected function checkPivotSource($path, $node, $data)
+    {
+        if (!is_array($node) || !isset($node["widget"], $node["data"]) || !is_string($node["data"]) || !isset($data[$node["data"]])) {
+            return;
+        }
+        $class = Registry::widgetClass($node["widget"]);
+        $pivotWidget = in_array($class, array("koolreport\\pivot\\widgets\\PivotTable", "koolreport\\pivot\\widgets\\PivotMatrix"), true);
+        $steps = isset($data[$node["data"]]["steps"]) && is_array($data[$node["data"]]["steps"]) ? $data[$node["data"]]["steps"] : array();
+        $last = $steps ? end($steps) : null;
+        $pivoted = is_array($last) && array_key_exists("pivot", $last);
+        $anyPivot = false;
+        foreach ($steps as $step) {
+            $anyPivot = $anyPivot || (is_array($step) && array_key_exists("pivot", $step));
+        }
+        if ($class !== null && !$pivotWidget && $anyPivot) {
+            $this->error("$path.data", "\"" . $node["data"] . "\" has a \"pivot\" step, whose result only a PivotTable can show. For a "
+                . "table or chart with one column per value, use {\"cube\": {\"row\": column, \"column\": column, \"sum\": column}} instead");
+        }
+        if ($pivotWidget && !$pivoted) {
+            $this->error("$path.data", "a PivotTable shows a store whose last step is \"pivot\" (rows, columns, aggregates); \""
+                . $node["data"] . "\" has none. Add {\"pivot\": {\"rows\": [...], \"columns\": [...], \"aggregates\": {\"sum\": [...]}}}, or show it with a Table");
+        }
+    }
+
+    /**
+     * {"row": [nodes], "when", "id", "note"}: nodes side by side
+     */
+    protected function checkRow($path, $node, $data, &$inForm)
+    {
+        $this->checkKeys($path, $node, array("row", "when", "id", "note"));
+        if (isset($node["note"]) && !is_string($node["note"])) {
+            $this->error("$path.note", "must be a text");
+        }
+        $when = array();
+        if (array_key_exists("when", $node)) {
+            $this->checkWhen("$path.when", $node["when"]);
+            $when = is_array($node["when"]) ? $node["when"] : array();
+        }
+        if (!$this->isList($node["row"]) || !$node["row"]) {
+            $this->error("$path.row", "a list of the nodes to show side by side");
+            return;
+        }
+        $given = 0;
+        $free = 0;
+        foreach ($node["row"] as $j => $child) {
+            $this->checkLayoutNode("$path.row[$j]", $child, $data, $inForm, $when);
+            if (is_array($child) && isset($child["span"]) && is_int($child["span"])) {
+                $given += $child["span"];
+            } else {
+                $free++;
+            }
+        }
+        if ($given > 12 || $given + $free > 12) {
+            $this->error("$path.row", "the spans add up to more than 12" . ($free ? " (a node without a span takes at least 1)" : "") . "; a row is 12 twelfths wide");
+        }
     }
 
     /**
@@ -527,6 +681,16 @@ class Validator
                 $this->error("$path.dataset", "must be the name of a registered dataset");
             } elseif ($datasets !== null && !isset($datasets[$def["dataset"]])) {
                 $this->error("$path.dataset", "unknown dataset \"{$def["dataset"]}\"; registered: " . ($datasets ? implode(", ", array_keys($datasets)) : "none"));
+            } elseif ($datasets !== null && isset($def["params"]) && $this->isObject($def["params"])) {
+                // A value the developer set on the dataset in PHP is fixed: it may scope the data (a tenant,
+                // a user), so a spec, which an end user or an assistant may have written, cannot change it.
+                $fixed = isset($datasets[$def["dataset"]]["params"]) && is_array($datasets[$def["dataset"]]["params"])
+                    ? $datasets[$def["dataset"]]["params"] : array();
+                foreach (array_keys($def["params"]) as $name) {
+                    if (array_key_exists($name, $fixed)) {
+                        $this->error("$path.params.$name", "is fixed by the dataset \"{$def["dataset"]}\" in PHP; a spec cannot change it");
+                    }
+                }
             }
         }
         if (isset($def["params"])) {
@@ -545,6 +709,8 @@ class Validator
                 foreach ($def["rows"] as $i => $row) {
                     if (!$this->isObject($row)) {
                         $this->error("$path.rows[$i]", "must be an object of column => value");
+                    } elseif ($this->strict()) {
+                        $this->checkNoMarkup("$path.rows[$i]", $row);
                     }
                 }
             }
@@ -742,7 +908,7 @@ class Validator
     {
         $name = Registry::stepName($step);
         if (!$this->isObject($step) || $name === null) {
-            $this->error($path, "each step is an object with one step key (and an optional \"note\"): " . implode(", ", array_keys(Registry::$steps)));
+            $this->error($path, "each step is an object with one step key (and an optional \"note\" and \"id\"): " . implode(", ", array_keys(Registry::$steps)));
             return;
         }
         if (isset($step["note"]) && !is_string($step["note"])) {
@@ -763,6 +929,10 @@ class Validator
             $this->error($path, Registry::missingMessage("The \"$name\" step", Registry::$steps[$name]));
         }
         $columnMap = function ($what) use ($path, $p) {
+            if ($p === array()) {   // {} arrives as an empty array: a step not filled in yet
+                $this->error($path, "is empty: it needs $what");
+                return false;
+            }
             if (!$this->isObject($p)) {
                 $this->error($path, "must be an object of $what");
                 return false;
@@ -923,9 +1093,49 @@ class Validator
             break;
         case "cube":
             if ($columnMap("{\"row\": column, \"column\": column, aggregate: column}")) {
-                if (!isset($p["row"], $p["column"])) {
-                    $this->error($path, "needs \"row\" and \"column\"");
+                $aggregates = 0;
+                foreach ($p as $k => $v) {
+                    if ($k !== "row" && $k !== "column" && !in_array($k, Registry::$aggregates, true)) {
+                        $this->error("$path.$k", "unknown key; use row, column and an aggregate: " . implode(", ", Registry::$aggregates));
+                    } elseif (!is_string($v)) {
+                        $this->error("$path.$k", "must be a column name");
+                    } elseif ($k !== "row" && $k !== "column") {
+                        $aggregates++;
+                    }
                 }
+                if ($aggregates === 0) {
+                    $this->error($path, "needs an aggregate, e.g. \"sum\": \"amount\"");
+                }
+            }
+            break;
+        case "shuffle":
+        case "typeAssure":
+            if ($p !== true) {
+                $this->error($path, "must be true");
+            }
+            break;
+        case "transpose":
+            if ($p !== true && $p !== "firstColumn") {
+                $this->error($path, "must be true (columns c0, c1, ...) or \"firstColumn\" (the first column's values name the columns)");
+            }
+            break;
+        case "columnsSort":
+            if (!in_array($p, array("asc", "desc"), true)) {
+                $this->error($path, "must be \"asc\" or \"desc\"");
+            }
+            break;
+        case "jsonSpread":
+            $names = function ($list) {
+                return $this->isList($list) && $list && !array_filter($list, function ($c) { return !is_string($c); });
+            };
+            if ($this->isObject($p) && $p) {
+                foreach ($p as $col => $keys) {
+                    if (!$names($keys)) {
+                        $this->error("$path.$col", "must be a list of the JSON keys to keep");
+                    }
+                }
+            } elseif (!$names($p)) {
+                $this->error($path, "must be a list of columns holding JSON, or an object of column => keys to keep");
             }
             break;
         }
@@ -1156,6 +1366,195 @@ class Validator
                 $this->error("$path.clientEvents", "not allowed in strict mode");
             }
             $this->checkNoScript($path, $node);
+            $this->checkNoMarkup($path, array_diff_key($node, array_flip(Vocabulary::WIDGET_NODE_KEYS)));
+            if ($class !== null) {
+                $this->checkStrictSettings($path, $node, $class);
+            }
+        }
+    }
+
+    /**
+     * Strict mode: the settings on the allow-list (Registry::STRICT_SETTINGS) for this widget, with values
+     * of the kind each takes
+     */
+    protected function checkStrictSettings($path, $node, $class)
+    {
+        $allowed = array();
+        foreach (Registry::STRICT_SETTINGS as $prefix => $settings) {
+            if ($prefix === "*" || $class === $prefix || substr($prefix, -1) === "\\" && strpos($class, $prefix) === 0) {
+                $allowed += $settings;
+            }
+        }
+        foreach ($node as $key => $value) {
+            if (in_array($key, Vocabulary::WIDGET_NODE_KEYS, true)) {
+                continue;
+            }
+            if (!isset($allowed[$key])) {
+                $this->error("$path.$key", "not allowed in strict mode; {$node["widget"]} takes: " . implode(", ", array_keys($allowed)));
+                continue;
+            }
+            if ($allowed[$key] === "columns") {
+                $this->checkStrictColumns("$path.$key", $value);
+            } else {
+                $this->checkStrictValue("$path.$key", $value, $allowed[$key]);
+            }
+        }
+    }
+
+    protected function checkStrictColumns($path, $columns)
+    {
+        if (!is_array($columns)) {
+            $this->error($path, "must be a list of column names or an object of column => settings");
+            return;
+        }
+        $isList = $this->isList($columns);   // ["name", "amount"]; an object may have numeric names (2004)
+        foreach ($columns as $name => $settings) {
+            if ($isList) {
+                $this->checkStrictValue("{$path}[$name]", $settings, "code");
+                continue;
+            }
+            $this->checkStrictValue("$path.$name", $name, "code", "the column name");
+            if (!is_array($settings)) {
+                $this->error("$path.$name", "must be an object of settings");
+                continue;
+            }
+            $allowed = Registry::STRICT_COLUMN_SETTINGS;
+            foreach ($settings as $key => $value) {
+                if (!isset($allowed[$key])) {
+                    $this->error("$path.$name.$key", "not allowed in strict mode; column settings: " . implode(", ", array_keys($allowed)));
+                } elseif ($allowed[$key] !== "expression") {
+                    $this->checkStrictValue("$path.$name.$key", $value, $allowed[$key]);
+                }
+            }
+        }
+    }
+
+    protected function checkStrictValue($path, $value, $kind, $what = "the value")
+    {
+        if (strpos($kind, "list:") === 0) {
+            if (!$this->isList($value)) {
+                $this->error($path, "must be a list");
+                return;
+            }
+            foreach ($value as $i => $item) {
+                $this->checkStrictValue("{$path}[$i]", $item, substr($kind, 5));
+            }
+            return;
+        }
+        switch ($kind) {
+            case "bool":
+                $ok = is_bool($value);
+                break;
+            case "int":
+                $ok = is_int($value);
+                break;
+            case "number":
+                $ok = is_int($value) || is_float($value);
+                break;
+            case "column":
+                $ok = is_int($value) || is_float($value) || is_string($value) && preg_match('/^\w+$/', $value);
+                break;
+            case "options":
+                $ok = $this->isObject($value);   // its strings are checked for script and HTML above
+                break;
+            case "style":   // "color:red" or {"th": ..., "td": ..., "tf": ...}
+                if (is_array($value)) {
+                    $ok = $this->isObject($value) && !array_diff(array_keys($value), array("th", "td", "tf"));
+                    foreach ($ok ? $value : array() as $k => $v) {
+                        $this->checkStrictValue("$path.$k", $v, "code");
+                    }
+                    break;
+                }
+                $this->checkStrictValue($path, $value, "code");
+                return;
+            case "cardFormat":   // {"value": {"prefix": "$", "decimals": 0}, "indicator": {...}}
+                $ok = $this->isObject($value) && !array_diff(array_keys($value), array("value", "indicator"));
+                $keys = array("prefix", "suffix", "decimals", "decimalPoint", "thousandSeparator", "decPoint", "thousandSep");
+                foreach ($ok ? $value : array() as $k => $f) {
+                    if (!$this->isObject($f) || array_diff(array_keys($f), $keys)) {
+                        $this->error("$path.$k", "in strict mode this takes an object of " . implode(", ", $keys));
+                        continue;
+                    }
+                    foreach ($f as $fk => $fv) {
+                        $this->checkStrictValue("$path.$k.$fk", $fv, $fk === "decimals" ? "int" : "code");
+                    }
+                }
+                break;
+            case "plugin":
+                $ok = in_array($value, Registry::DATATABLES_PLUGINS, true);
+                break;
+            case "headers":   // [{"Basic": {"colSpan": 1}, "Other": {"colSpan": 2}}]: header rows above the labels
+                $ok = $this->isList($value);
+                foreach ($ok ? $value : array() as $i => $row) {
+                    if (!$this->isObject($row)) {
+                        $this->error("{$path}[$i]", "must be an object of header text => {\"colSpan\": n}");
+                        continue;
+                    }
+                    foreach ($row as $text => $attrs) {
+                        if (!is_array($attrs) || ($attrs && !$this->isObject($attrs))) {
+                            $this->error("{$path}[$i].$text", "must be an object such as {\"colSpan\": 2}");
+                            continue;
+                        }
+                        foreach ($attrs as $k => $v) {
+                            if ($k === "label") {
+                                $this->checkStrictValue("{$path}[$i].$text.$k", $v, "text");
+                            } elseif (!in_array($k, array("colSpan", "rowSpan"), true) || !is_int($v)) {
+                                $this->error("{$path}[$i].$text.$k", "in strict mode a header takes colSpan, rowSpan (whole numbers) and label");
+                            }
+                        }
+                    }
+                }
+                break;
+            case "paging":
+                $ok = is_bool($value) || $this->isObject($value) && !array_diff_key($value, array("pageSize" => 1, "pageIndex" => 1))
+                    && !array_filter($value, function ($v) { return !is_int($v); });
+                break;
+            case "text":
+                $ok = is_string($value) || is_int($value) || is_float($value);   // "<" ">" are checked above
+                break;
+            default:   // code: goes into JavaScript code or an HTML attribute in some widgets
+                if (is_int($value) || is_float($value)) {
+                    return;
+                }
+                if (!is_string($value)) {
+                    $ok = false;
+                    break;
+                }
+                if (preg_match('/[\'"`\\\\\r\n]|url\s*\(|expression\s*\(/i', $value)) {
+                    $this->error($path, "in strict mode $what may not contain quotes, backticks, backslashes, line breaks or url(...)");
+                }
+                return;
+        }
+        if (!$ok) {
+            $what = array("bool" => "true or false", "int" => "a whole number", "number" => "a number", "options" => "an object",
+                "column" => "a number or a column name", "paging" => "true, false or {\"pageSize\": n}", "text" => "a string or a number",
+                "code" => "a string or a number", "style" => "a string or {\"th\", \"td\", \"tf\"}",
+                "cardFormat" => "{\"value\": {...}, \"indicator\": {...}}",
+                "plugin" => "one of " . implode(", ", Registry::DATATABLES_PLUGINS), "headers" => "a list of header rows");
+            $this->error($path, "in strict mode this takes " . $what[$kind]);
+        }
+    }
+
+    // Strict mode: no HTML in what a widget shows or passes to its chart library, which may print strings
+    // as HTML (an ECharts tooltip formatter, for one). Keys too: a column name is its default label.
+    // Column "format" expressions are left out: ">" is an operator there, and their results are escaped.
+    protected function checkNoMarkup($path, $value)
+    {
+        if (!is_array($value)) {
+            if (is_string($value) && strpbrk($value, "<>") !== false) {
+                $this->error($path, "HTML is not allowed in strict mode: remove \"<\" and \">\"");
+            }
+            return;
+        }
+        foreach ($value as $k => $v) {
+            if (is_string($k) && strpbrk($k, "<>") !== false) {
+                $this->error("$path.$k", "HTML is not allowed in strict mode: remove \"<\" and \">\" from the name");
+                continue;
+            }
+            if ($k === "format" && preg_match('/\.columns\.[^.]+$/', $path)) {
+                continue;
+            }
+            $this->checkNoMarkup("$path.$k", $v);
         }
     }
 

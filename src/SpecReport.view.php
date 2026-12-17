@@ -25,24 +25,26 @@ foreach ($params->notices() as $notice) {
     echo "<p class=\"koolreport-spec-notice\">" . htmlspecialchars($notice) . "</p>\n";
 }
 // The input form: where a {"form": [...]} node puts it, else at the top with every labelled param
+$nodes = Registry::layoutNodes($spec["layout"]);
 $placed = false;
-foreach ($spec["layout"] as $node) {
+$drills = false;
+foreach ($nodes as $node) {
     $placed = $placed || array_key_exists("form", $node);
+    $drills = $drills || isset($node["drill"]);
 }
 if (!$placed) {
     echo $this->formHtml();
-}
-$drills = false;
-foreach ($spec["layout"] as $node) {
-    $drills = $drills || isset($node["drill"]);
 }
 if ($drills) {
     echo \koolreport\spec\SpecReport::drillScript();
 }
 foreach ($spec["layout"] as $node) {
-    if (!$this->visible($node)) {
-        continue;
+    if (isset($node["row"])) {
+        echo \koolreport\spec\SpecReport::rowStyle();
+        break;
     }
+}
+$show = function ($node) use ($params) {
     if (isset($node["extension"])) {
         echo $this->extensionHtml($node);
     } elseif (isset($node["export"])) {
@@ -61,5 +63,32 @@ foreach ($spec["layout"] as $node) {
         if (!empty($this->specOptions["explain"]) && isset($node["data"])) {
             echo $this->computedHtml($node["data"]);
         }
+    }
+};
+foreach ($spec["layout"] as $node) {
+    if (!$this->visible($node)) {
+        continue;
+    }
+    // A node with an id is marked, so an editor showing the page can find it
+    $id = isset($node["id"]) && is_string($node["id"]) ? $node["id"] : null;
+    if (isset($node["row"])) {
+        echo "<div class=\"koolreport-spec-row\"" . ($id !== null ? " data-spec-id=\"" . htmlspecialchars($id, ENT_QUOTES) . "\"" : "") . ">";
+        $spans = Registry::rowSpans($node["row"]);
+        foreach ($node["row"] as $j => $child) {
+            if ($this->visible($child)) {
+                echo \koolreport\spec\SpecReport::cellTag($spans[$j], isset($child["id"]) ? $child["id"] : null);
+                $show($child);
+                echo "</div>";
+            }
+        }
+        echo "</div>\n";
+        continue;
+    }
+    if ($id !== null) {
+        echo "<div data-spec-id=\"" . htmlspecialchars($id, ENT_QUOTES) . "\">";
+    }
+    $show($node);
+    if ($id !== null) {
+        echo "</div>\n";
     }
 }

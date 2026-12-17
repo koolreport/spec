@@ -10,6 +10,12 @@
  * $options are the SpecReport options: data sources (credentials are not copied: they are left
  * empty to fill in), datasets and extensions (closures are copied from their source file).
  *
+ * The report class ends with a comment block holding the spec it was made from, so that
+ * Ejector::import() (the editor's Import, "koolreport-spec import") opens it again as a spec;
+ * "embedSpec" => false leaves it out. Edits to the PHP are not read back: import says which file changed.
+ *
+ *   $back = \koolreport\spec\Ejector::import($files);   // array("spec" => ..., "edited" => file names)
+ *
  * What changes in the PHP: relative date defaults ("last 12 months") are fixed to the dates they
  * meant on the day of ejection; request values are cast to their types but no longer checked
  * against their choices; arithmetic on a missing value follows PHP (null counts as 0).
@@ -52,7 +58,9 @@ class Ejector
      */
     public static function eject($spec, $class, $options = array())
     {
-        $spec = SpecReport::load($spec);
+        $given = $spec;
+        $written = SpecReport::read($spec);   // x- keys kept for the spec block, so an import gives the editor all of it
+        $spec = Registry::withoutEditorKeys($written);
         $options = (array)$options;
         Validator::assertValid($spec, $options);
         if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $class)) {
@@ -72,6 +80,9 @@ class Ejector
         $e->namespace = isset($options["namespace"]) ? trim($options["namespace"], "\\") : "App\\Reports";
         $view = $e->view();
         $report = $e->report();
+        if (!isset($options["embedSpec"]) || $options["embedSpec"]) {
+            $report .= static::specBlock(static::writtenJson($given, $written), $report, $view);
+        }
         if ($e->framework === "laravel") {
             $kebab = strtolower(preg_replace('/(?<!^)[A-Z]/', '-$0', $class));
             $dir = str_replace("\\", "/", preg_replace('/^App(\\\\|$)/', "app$1", $e->namespace));
@@ -88,6 +99,98 @@ class Ejector
             "$class.view.php" => $view,
             "index.php" => $e->index(),
         );
+    }
+
+    /** Opens and closes the spec block at the end of an ejected report class */
+    const SPEC_BLOCK_START = "/* koolreport-spec:";
+    const SPEC_BLOCK_END = "koolreport-spec-end";
+
+    /**
+     * The comment block that carries the spec, as written ("x-" keys included), in the report class. json_encode writes "/" as "\/", so the
+     * spec cannot end the comment; JSON has no raw newline in a string, so the end line cannot occur inside it.
+     */
+    protected static function specBlock($json, $report, $view)
+    {
+        return "\n" . static::SPEC_BLOCK_START . " the spec this report was made from, opened again as a spec by\n"
+            . "   Ejector::import(), \"koolreport-spec import\" or the editor's Import. Changes to the code above are not\n"
+            . "   read back. Delete this block if you no longer need it.\n"
+            . $json . "\n"
+            . static::SPEC_BLOCK_END . " class:" . static::fingerprint($report) . " view:" . static::fingerprint($view) . " */\n";
+    }
+
+    /**
+     * The spec as JSON for the block. Given as JSON text (or a .json file), it is decoded to objects and written
+     * again, so {} stays {} (a PHP array cannot tell {} from []); given as an array, it is encoded as it is.
+     */
+    protected static function writtenJson($given, $written)
+    {
+        if (is_string($given)) {
+            $text = strlen($given) < 4096 && strpos($given, "{") === false && is_file($given) ? file_get_contents($given) : $given;
+            $decoded = json_decode($text);
+            if (is_object($decoded)) {
+                return json_encode($decoded, JSON_PRETTY_PRINT);
+            }
+        }
+        return json_encode($written, JSON_PRETTY_PRINT);
+    }
+
+    protected static function fingerprint($code)
+    {
+        return substr(hash("sha256", str_replace("\r\n", "\n", $code)), 0, 16);
+    }
+
+    /**
+     * Read back the spec of an ejected report
+     *
+     * @param array|string $files The ejected files, file name => code (the report class, and the view if at hand), or
+     *                            the report class code alone
+     *
+     * @return array array("spec" => the spec, "json" => the spec as the JSON text of the block (where {} is
+     *               still {}, for an editor), "edited" => names of the given files changed since ejection,
+     *               "file" => the file that held the spec)
+     * @throws SpecException When no file holds a spec block, or the block is damaged
+     */
+    public static function import($files)
+    {
+        if (!is_array($files)) {
+            $files = array("report.php" => (string)$files);
+        }
+        foreach ($files as $name => $code) {
+            $code = str_replace("\r\n", "\n", (string)$code);
+            $start = strpos($code, "\n" . static::SPEC_BLOCK_START);
+            if ($start === false) {
+                continue;
+            }
+            $body = substr($code, $start + 1);
+            $end = strrpos($body, "\n" . static::SPEC_BLOCK_END . " ");
+            $open = strpos($body, "\n{");
+            if ($end === false || $open === false || $open > $end) {
+                throw new SpecException("The koolreport-spec block in $name is damaged: it needs the spec as JSON and its end line");
+            }
+            $json = substr($body, $open + 1, $end - $open);
+            $spec = json_decode($json, true);
+            if (!is_array($spec)) {
+                throw new SpecException("The koolreport-spec block in $name does not hold a JSON spec (" . json_last_error_msg() . ")");
+            }
+            $marks = array();
+            preg_match_all('/(class|view):([0-9a-f]{16})/', substr($body, $end), $m, PREG_SET_ORDER);
+            foreach ($m as $mark) {
+                $marks[$mark[1]] = $mark[2];
+            }
+            $edited = array();
+            if (isset($marks["class"]) && static::fingerprint(substr($code, 0, $start)) !== $marks["class"]) {
+                $edited[] = $name;
+            }
+            foreach ($files as $other => $otherCode) {
+                if ($other !== $name && substr($other, -9) === ".view.php" && isset($marks["view"])
+                    && static::fingerprint((string)$otherCode) !== $marks["view"]) {
+                    $edited[] = $other;
+                }
+            }
+            return array("spec" => $spec, "json" => $json, "edited" => $edited, "file" => $name);
+        }
+        throw new SpecException("No koolreport-spec block found: only reports ejected from a spec (koolreport/spec 1.0 or later, "
+            . "or the editor's Export) can be imported. Choose the report class file (ReportName.php).");
     }
 
     /**
@@ -455,11 +558,16 @@ class Ejector
         $source = isset($def["source"]) ? $def["source"] : null;
         $query = isset($def["query"]) ? $def["query"] : null;
         $bindings = isset($def["params"]) && is_array($def["params"]) ? $def["params"] : array();
+        $after = "";
         if (isset($def["dataset"])) {
             $ds = $this->options["datasets"][$def["dataset"]];
+            foreach (SpecReport::datasetProcesses($ds) as $process) {
+                $after .= "\n            ->pipe(new " . $process[0] . "(" . $this->export($process[1]) . "))";
+            }
             $source = $ds["source"];
             $query = $ds["query"];
-            $bindings = array_merge(isset($ds["params"]) ? $ds["params"] : array(), $bindings);
+            $bindings = array_merge(isset($ds["defaults"]) ? $ds["defaults"] : array(), $bindings,
+                isset($ds["params"]) ? $ds["params"] : array());
         }
         $code = "\$this->src(" . $this->export($source) . ")";
         if ($query !== null) {
@@ -473,7 +581,7 @@ class Ejector
                 $code .= "\n            ->params(array(\n" . implode("\n", $parts) . "\n            ))";
             }
         }
-        return $code;
+        return $code . $after;
     }
 
     /**
@@ -495,7 +603,7 @@ class Ejector
                 . "    protected function $method(\$settings)\n    {\n        \$step = " . $this->closureSource($impl, 8) . ";\n        return \$step(\$settings, \$this);\n    }\n";
             return "\n            ->pipe(\$this->$method(" . $this->export($p, 3) . "))$note";
         }
-        $class = "\\" . Registry::$steps[$name];
+        $class = "\\" . Registry::stepClass($name, $p);
         switch ($name) {
         case "filter":
             $fixed = array();
@@ -556,7 +664,11 @@ class Ejector
         }
         // group, only and remove fit on one line
         $level = in_array($name, array("group", "only", "remove"), true) ? 0 : 3;
-        return "\n            ->pipe(new $class(" . $this->export(Registry::stepSettings($name, $p), $level) . "))$note";
+        $code = "\n            ->pipe(new $class(" . $this->export(Registry::stepSettings($name, $p), $level) . "))$note";
+        if ($name === "group") {   // only the grouped and aggregated columns, as the spec report does
+            $code .= "\n            ->pipe(new \\koolreport\\processes\\OnlyColumn(" . $this->export(Registry::groupColumns($p), $level) . "))";
+        }
+        return $code;
     }
 
     // ---------------------------------------------------------------- expressions
@@ -728,19 +840,44 @@ class Ejector
                 break;
             }
         }
-        foreach ($this->layout() as $node) {
-            if (isset($node["note"])) {
-                $out .= "<?php // " . str_replace("?>", "? >", $node["note"]) . " ?>\n";
-            }
-            if (isset($node["when"])) {
-                $out .= "<?php if (" . $this->whenCode($node["when"]) . "): ?>\n";
-            }
-            $out .= $this->nodeCode($node);
-            if (isset($node["when"])) {
-                $out .= "<?php endif; ?>\n";
+        $layout = isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array();
+        foreach ($layout as $node) {
+            if (isset($node["row"])) {
+                $out .= SpecReport::rowStyle();
+                break;
             }
         }
+        foreach ($layout as $node) {
+            if (!isset($node["row"])) {
+                $out .= $this->layoutNodeCode($node);
+                continue;
+            }
+            $out .= $this->noteAndWhen($node, "<div class=\"koolreport-spec-row\">\n");
+            $spans = Registry::rowSpans($node["row"]);
+            foreach ($node["row"] as $j => $child) {
+                $out .= $this->layoutNodeCode($child, SpecReport::cellTag($spans[$j]) . "\n", "</div>\n");
+            }
+            $out .= "</div>\n" . (isset($node["when"]) ? "<?php endif; ?>\n" : "");
+        }
         return $out;
+    }
+
+    // A node of the layout (or of a row, wrapped in its cell), under its note and its "when"
+    protected function layoutNodeCode($node, $open = "", $close = "")
+    {
+        return $this->noteAndWhen($node, $open) . $this->nodeCode($node) . $close . (isset($node["when"]) ? "<?php endif; ?>\n" : "");
+    }
+
+    protected function noteAndWhen($node, $open)
+    {
+        $out = "";
+        if (isset($node["note"])) {
+            $out .= "<?php // " . str_replace("?>", "? >", $node["note"]) . " ?>\n";
+        }
+        if (isset($node["when"])) {
+            $out .= "<?php if (" . $this->whenCode($node["when"]) . "): ?>\n";
+        }
+        return $out . $open;
     }
 
     /**
@@ -821,7 +958,9 @@ class Ejector
     {
         $class = "\\" . Registry::widgetClass($node["widget"]);
         $settings = $node;
-        unset($settings["widget"], $settings["data"], $settings["note"], $settings["when"], $settings["drill"]);
+        foreach (Vocabulary::WIDGET_NODE_KEYS as $key) {   // the spec's own keys; the rest are the widget's settings
+            unset($settings[$key]);
+        }
         $lines = array();
         $isCard = Registry::widgetClass($node["widget"]) === "koolreport\\widgets\\koolphp\\Card";
         if (isset($node["data"]) && !$isCard) {
@@ -985,7 +1124,8 @@ class Ejector
 
     protected function layout()
     {
-        return isset($this->spec["layout"]) && is_array($this->spec["layout"]) ? $this->spec["layout"] : array();
+        // the nodes of rows in their place, with the row's "when" (Registry::layoutNodes)
+        return Registry::layoutNodes(isset($this->spec["layout"]) && is_array($this->spec["layout"]) ? $this->spec["layout"] : array());
     }
 
     /**
@@ -1083,6 +1223,8 @@ class Ejector
 
     /**
      * A PHP literal: array(...) on one line when short, one entry per line otherwise
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function export($value, $level = 0)
     {

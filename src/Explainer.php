@@ -43,14 +43,19 @@ class Explainer
         return $format === "html" ? static::html($sections) : static::markdown($sections);
     }
 
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public function __construct($spec)
     {
-        $this->spec = $spec;
+        $this->spec = Registry::withoutEditorKeys($spec);
     }
 
     /**
      * The explanation as a list of sections: array(title, list of items); an item is
      * array("text" => ..., "code" => optional SQL, "note" => optional note)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function sections()
     {
@@ -81,7 +86,7 @@ class Explainer
                 "note" => isset($def["note"]) ? $def["note"] : null);
             foreach (isset($def["steps"]) && is_array($def["steps"]) ? $def["steps"] : array() as $step) {
                 $name = Registry::stepName($step);
-                $stores[] = array("text" => "then " . $this->describeStep($name, $name === null ? null : $step[$name]), "indent" => true,
+                $stores[] = array("text" => "then " . $this->describeStep($name, $name === null ? null : $step[$name]) . static::idText($step), "indent" => true,
                     "note" => is_array($step) && isset($step["note"]) ? $step["note"] : null);
             }
         }
@@ -89,8 +94,14 @@ class Explainer
 
         $shown = array();
         foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $node) {
-            $shown[] = array("text" => $this->describeNode($node) . (is_array($node) && isset($node["when"]) ? $this->describeWhen($node["when"]) : ""),
+            $isRow = is_array($node) && isset($node["row"]) && is_array($node["row"]);
+            $shown[] = array("text" => ($isRow ? "Side by side:" : $this->describeNode($node))
+                . (is_array($node) && isset($node["when"]) ? $this->describeWhen($node["when"]) : "") . static::idText($node),
                 "note" => is_array($node) && isset($node["note"]) ? $node["note"] : null);
+            foreach ($isRow ? $node["row"] : array() as $child) {
+                $shown[] = array("text" => $this->describeNode($child) . (is_array($child) && isset($child["when"]) ? $this->describeWhen($child["when"]) : "") . static::idText($child),
+                    "note" => is_array($child) && isset($child["note"]) ? $child["note"] : null, "indent" => true);
+            }
         }
         $sections[] = array("Shown", $shown);
 
@@ -109,6 +120,8 @@ class Explainer
 
     /**
      * "{year}" in a title or text, for readers: "[Year]" (the value chosen when the report runs)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function placeholders($text)
     {
@@ -125,6 +138,8 @@ class Explainer
 
     /**
      * How a param is named for readers: its label, else its name
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function inputName($name)
     {
@@ -132,6 +147,9 @@ class Explainer
         return isset($defs[$name]["label"]) ? $defs[$name]["label"] : $name;
     }
 
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public function describeInput($name, $def)
     {
         $types = array("string" => "text", "number" => "number", "integer" => "whole number", "boolean" => "yes/no",
@@ -167,6 +185,8 @@ class Explainer
 
     /**
      * Where a data store's rows come from
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function describeSource($def)
     {
@@ -256,6 +276,8 @@ class Explainer
      * @param mixed       $p    Its settings
      *
      * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function describeStep($name, $p)
     {
@@ -400,7 +422,23 @@ class Explainer
                     $aggs[] = "$k of $v";
                 }
             }
-            return "cross-tab of " . (isset($p["row"]) ? $p["row"] : "?") . " by " . (isset($p["column"]) ? $p["column"] : "?") . ", " . implode(", ", $aggs);
+            $by = array_filter(array(isset($p["row"]) ? "rows by " . $p["row"] : null, isset($p["column"]) ? "columns by " . $p["column"] : null));
+            return "cross-tab" . ($by ? ", " . implode(" and ", $by) : " of the whole table") . ", " . implode(", ", $aggs) . " (total in {{all}})";
+        case "shuffle":
+            return "puts the rows in a random order";
+        case "typeAssure":
+            return "turns text into numbers in the number columns";
+        case "transpose":
+            return $p === "firstColumn" ? "swaps rows and columns; the first column's values name the new columns"
+                : "swaps rows and columns; the new columns are c0 (the old column names), c1, c2, ...";
+        case "columnsSort":
+            return "orders the columns by name, " . ($p === "desc" ? "Z to A" : "A to Z");
+        case "jsonSpread":
+            $parts = array();
+            foreach ((array)$p as $k => $v) {
+                $parts[] = is_array($v) ? "$k (keys " . implode(", ", $v) . ")" : $v;
+            }
+            return "spreads the JSON in " . implode(", ", $parts) . " into columns named column.key";
         }
         if ($name !== null && !isset(Registry::$steps[$name])) {
             return "$name, a step defined by the developer in PHP" . ($p === null || $p === array() ? "" : ", with " . json_encode($p, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
@@ -410,6 +448,8 @@ class Explainer
 
     /**
      * One layout node, as a sentence
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function describeNode($node)
     {
@@ -477,6 +517,8 @@ class Explainer
      * @param string $sql The query
      *
      * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function formatSql($sql)
     {
@@ -495,6 +537,8 @@ class Explainer
 
     /**
      * " (shown when Year is chosen and Month is not)"
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function describeWhen($when)
     {
@@ -514,6 +558,16 @@ class Explainer
         return $parts ? " (shown when " . implode(" and ", $parts) . ")" : "";
     }
 
+    // " (id `sales-chart`)" for a node or step with an id, so a reader can name the item to change
+    protected static function idText($item)
+    {
+        return is_array($item) && isset($item["id"]) && is_string($item["id"]) && preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,63}$/', $item["id"])
+            ? " (id `{$item["id"]}`)" : "";
+    }
+
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public static function markdown($sections)
     {
         $out = "";
@@ -532,6 +586,9 @@ class Explainer
         return $out;
     }
 
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public static function html($sections)
     {
         $out = "<div class=\"koolreport-spec-explain\">";

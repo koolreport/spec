@@ -7,13 +7,16 @@
  *   $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
  *       "dataSources" => array("shop" => array("connectionString" => "mysql:host=localhost;dbname=shop",
  *                                              "username" => "u", "password" => "p")),
- *       "datasets" => array(),          // optional: name => array("source", "query", "params")
+ *       "datasets" => array(),          // optional: name => array("source", "query", "params" (fixed),
+ *                                       //   "defaults" (values the spec may replace), "label", "description",
+ *                                       //   "columns" => name => array("label", "type", "hidden" => true))
  *       "params" => $_GET,              // values for the spec's declared params
  *       "strict" => false,              // true: datasets/rows/joins only, no queries, no JavaScript
  *       "today" => null,                // optional fixed "today" for relative dates, e.g. "2005-05-31"
  *       "timezone" => null,             // optional, default date_default_timezone_get()
  *       "weekStart" => "monday",        // or "sunday"
- *       "query" => $_GET,               // the URL query the input form keeps (default $_GET)
+ *       "request" => $_GET,             // the URL values the input form keeps (default $_GET; "query"
+ *                                       //   before 1.0, still read)
  *       "extensions" => array(           // PHP the spec may use by name (see docs/SPEC.md, Extensions)
  *           "steps" => array(),             //   name => Process class, or function ($settings, $report): Process
  *           "functions" => array(),         //   name => function (...$args), usable in expressions
@@ -88,7 +91,8 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * Read a spec from an array, a JSON string or a file
+     * Read a spec from an array, a JSON string or a file, without its "x-" keys (data for editors and other
+     * tools, see Registry::withoutEditorKeys)
      *
      * @param array|string $spec The spec
      *
@@ -96,6 +100,19 @@ class SpecReport extends \koolreport\KoolReport
      * @throws SpecException When it cannot be read
      */
     public static function load($spec)
+    {
+        return Registry::withoutEditorKeys(static::read($spec));
+    }
+
+    /**
+     * A spec as given, "x-" keys included (the editor's own keys; load() leaves them out)
+     *
+     * @param array|string $spec The spec
+     *
+     * @return array
+     * @throws SpecException When it cannot be read
+     */
+    public static function read($spec)
     {
         if (is_array($spec)) {
             return $spec;
@@ -162,6 +179,8 @@ class SpecReport extends \koolreport\KoolReport
      * values in options["params"]; undeclared names are ignored) and the notices for invalid ones
      *
      * @return Params
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function getSpecParams()
     {
@@ -223,8 +242,14 @@ class SpecReport extends \koolreport\KoolReport
                 $node = $this->src("__rows_" . $store);
             } elseif (isset($def["dataset"])) {
                 $ds = $this->specOptions["datasets"][$def["dataset"]];
-                $bound = array_merge(Utility::get($ds, "params", array()), $this->bindings(Utility::get($def, "params", array())));
+                // The dataset's "defaults", then the spec's values, then its "params", which are fixed (the
+                // validator rejects a spec that sets one)
+                $bound = array_merge(Utility::get($ds, "defaults", array()),
+                    $this->bindings(Utility::get($def, "params", array())), Utility::get($ds, "params", array()));
                 $node = $this->src($ds["source"])->query($ds["query"])->params($bound);
+                foreach (static::datasetProcesses($ds) as $process) {   // hidden columns out, labels and types in
+                    $node = $node->pipe(new $process[0]($process[1]));
+                }
             } else {
                 $node = $this->src($def["source"]);
                 if (isset($def["query"])) {
@@ -241,8 +266,8 @@ class SpecReport extends \koolreport\KoolReport
             foreach (Utility::get($def, "steps", array()) as $step) {
                 $name = Registry::stepName($step);
                 $process = $this->buildStep($name, $step[$name]);
-                if ($process !== null) {
-                    $node = $node->pipe($process);
+                foreach ($process === null ? array() : (is_array($process) ? $process : array($process)) as $p) {
+                    $node = $node->pipe($p);
                 }
                 if ($explain) {
                     $counter = new Counter();
@@ -261,7 +286,11 @@ class SpecReport extends \koolreport\KoolReport
      * With the "explain" option, after run(): per data store, its source, the values bound into
      * its query, the rows the source gave, and each step with the rows after it
      *
-     * @return array store => array("source", "bound", "rows" (int), "steps" => list of array("step", "rows", "skipped"))
+     * @return array store => array("source", "bound", "rows" (int), "columns", "sample", "steps" => list of
+     *               array("step", "rows", "skipped", "columns", "sample")); columns as Counter::columns(), sample the
+     *               first rows
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function lineage()
     {
@@ -269,9 +298,11 @@ class SpecReport extends \koolreport\KoolReport
         foreach ($this->lineage as $store => $l) {
             $steps = array();
             foreach ($l["steps"] as $s) {
-                $steps[] = array("step" => $s["step"], "rows" => $s["rows"]->rows, "skipped" => $s["skipped"]);
+                $steps[] = array("step" => $s["step"], "rows" => $s["rows"]->rows, "skipped" => $s["skipped"],
+                    "columns" => $s["rows"]->columns(), "sample" => $s["rows"]->sample);
             }
-            $out[$store] = array("source" => $l["source"], "bound" => $l["bound"], "rows" => $l["rows"]->rows, "steps" => $steps);
+            $out[$store] = array("source" => $l["source"], "bound" => $l["bound"], "rows" => $l["rows"]->rows, "steps" => $steps,
+                "columns" => $l["rows"]->columns(), "sample" => $l["rows"]->sample);
         }
         return $out;
     }
@@ -284,6 +315,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param string $store The data store
      *
      * @return string HTML
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function computedHtml($store)
     {
@@ -412,7 +445,7 @@ class SpecReport extends \koolreport\KoolReport
             }
             return $process;
         }
-        $class = Registry::$steps[$name];
+        $class = Registry::stepClass($name, $p);
         switch ($name) {
         case "filter":
             $conditions = $this->filterConditions($p);
@@ -428,6 +461,8 @@ class SpecReport extends \koolreport\KoolReport
                 $columns[$column] = Expression::compile($expression, $this->specParams, $this->extensions("functions"));
             }
             return new $class($columns);
+        case "group":   // then only the grouped and aggregated columns (Registry::groupColumns)
+            return array(new $class(Registry::stepSettings($name, $p)), new \koolreport\processes\OnlyColumn(Registry::groupColumns($p)));
         }
         return new $class(Registry::stepSettings($name, $p));
     }
@@ -459,16 +494,18 @@ class SpecReport extends \koolreport\KoolReport
      * it: array(format, store), else null
      *
      * @return array|null
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function exportRequest()
     {
-        $query = Utility::get($this->specOptions, "query", $_GET);
+        $query = $this->requestValues();
         $format = Utility::get($query, "__export");
         $store = Utility::get($query, "__export_data");
         if (!is_string($format) || !is_string($store)) {
             return null;
         }
-        foreach (Utility::get($this->spec, "layout", array()) as $node) {
+        foreach (Registry::layoutNodes(Utility::get($this->spec, "layout", array())) as $node) {
             if (isset($node["export"]) && $this->visible($node) && in_array($format, (array)$node["export"], true)
                 && in_array($store, (array)Utility::get($node, "data", array()), true)
             ) {
@@ -559,7 +596,7 @@ class SpecReport extends \koolreport\KoolReport
      */
     protected function exportColumns($store)
     {
-        $columns = static::exportColumnsOf(Utility::get($this->spec, "layout", array()), $store);
+        $columns = static::exportColumnsOf(Registry::layoutNodes(Utility::get($this->spec, "layout", array())), $store);
         if ($columns !== null) {
             return $columns;
         }
@@ -573,6 +610,8 @@ class SpecReport extends \koolreport\KoolReport
     /**
      * The "about" block as HTML: what the report is for, its terms and assumptions, folded so it does not push the
      * data down (the page shows it, and an ejected report's view)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function aboutHtml($about)
     {
@@ -604,6 +643,8 @@ class SpecReport extends \koolreport\KoolReport
      * The columns a store is exported with, key => label, or null: those of the widget shown with the first export
      * node that offers the store (the first widget of the store with the same "when"), else those of the first
      * widget of the store. Static, so the ejected report exports the same columns.
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function exportColumnsOf($layout, $store)
     {
@@ -637,10 +678,12 @@ class SpecReport extends \koolreport\KoolReport
 
     /**
      * An export node: a download link per format and data store, with the current inputs
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function exportHtml($node)
     {
-        $query = (array)Utility::get($this->specOptions, "query", $_GET);
+        $query = (array)$this->requestValues();
         $links = array();
         foreach ((array)$node["data"] as $store) {
             foreach ((array)$node["export"] as $format) {
@@ -655,6 +698,8 @@ class SpecReport extends \koolreport\KoolReport
     /**
      * A download link's text: the node's "label", else "Download", with the store when the node offers several,
      * and the format's name ("Download orders (CSV)")
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function downloadText($node, $format, $store)
     {
@@ -669,6 +714,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param string     $submit The button text
      *
      * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function formHtml($names = null, $submit = "Apply")
     {
@@ -683,7 +730,7 @@ class SpecReport extends \koolreport\KoolReport
         if (!$names) {
             return "";
         }
-        return Form::render($this, $names, $submit, Utility::get($this->specOptions, "query", $_GET));
+        return Form::render($this, $names, $submit, $this->requestValues());
     }
 
     /**
@@ -692,6 +739,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param string $kind "steps", "functions" or "layout"
      *
      * @return array
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function extensions($kind)
     {
@@ -712,6 +761,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param array $node The layout node
      *
      * @return string HTML
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function extensionHtml($node)
     {
@@ -727,6 +778,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param array $node The layout node
      *
      * @return bool
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function visible($node)
     {
@@ -754,6 +807,88 @@ class SpecReport extends \koolreport\KoolReport
     /**
      * The script drill uses, once per page: go to the same URL with params set and others cleared
      */
+    /**
+     * The URL values the page was asked with: the "request" option, else "query" (its name before 1.0), else $_GET
+     *
+     * @return array
+     */
+    protected function requestValues()
+    {
+        if (isset($this->specOptions["request"])) {
+            return (array)$this->specOptions["request"];
+        }
+        return isset($this->specOptions["query"]) ? (array)$this->specOptions["query"] : $_GET;
+    }
+
+    /**
+     * What a dataset's "columns" setting adds after its query: hidden columns removed (a spec can neither show nor
+     * use them), then labels and types. Static, so the ejected report does the same.
+     *
+     * @param array $ds A dataset: array("source", "query", "params", "defaults", "label", "description", "columns"
+     *                  => name => array("label", "type", "hidden"))
+     *
+     * @return array list of array(process class, its settings)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function datasetProcesses($ds)
+    {
+        $hidden = array();
+        $meta = array();
+        foreach (isset($ds["columns"]) && is_array($ds["columns"]) ? $ds["columns"] : array() as $name => $c) {
+            if (!is_array($c)) {
+                continue;
+            }
+            if (!empty($c["hidden"])) {
+                $hidden[] = (string)$name;
+                continue;
+            }
+            $m = array_intersect_key($c, array("label" => 1, "type" => 1));
+            if ($m) {
+                $meta[$name] = $m;
+            }
+        }
+        $out = array();
+        if ($hidden) {
+            $out[] = array("\\koolreport\\processes\\RemoveColumn", $hidden);
+        }
+        if ($meta) {
+            $out[] = array("\\koolreport\\processes\\ColumnMeta", $meta);
+        }
+        return $out;
+    }
+
+    /**
+     * The style of row nodes: a 12-column grid, its cells stacked on narrow screens. Static, so the ejected view
+     * prints the same.
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function rowStyle()
+    {
+        return "<style>.koolreport-spec-row{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;margin:0 0 16px}"
+            . ".koolreport-spec-row>div{min-width:0}"
+            . "@media (max-width:768px){.koolreport-spec-row{grid-template-columns:minmax(0,1fr)}.koolreport-spec-row>div{grid-column:auto!important}}</style>\n";
+    }
+
+    /**
+     * The opening tag of a row's cell
+     *
+     * @param int         $span Its width in twelfths
+     * @param string|null $id   The id of the node in it
+     *
+     * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function cellTag($span, $id = null)
+    {
+        return "<div style=\"grid-column:span " . (int)$span . "\"" . (is_string($id) ? " data-spec-id=\"" . htmlspecialchars($id, ENT_QUOTES) . "\"" : "") . ">";
+    }
+
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public static function drillScript()
     {
         return "<script>\nfunction koolreportSpecDrill(set, clear) {\n"
@@ -773,6 +908,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param string $event The widget's click event
      *
      * @return string JavaScript
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function drillHandler($drill, $rows, $event)
     {
@@ -797,10 +934,12 @@ class SpecReport extends \koolreport\KoolReport
      * @param array $node The node
      *
      * @return string HTML
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function breadcrumbHtml($node)
     {
-        $query = Utility::get($this->specOptions, "query", $_GET);
+        $query = $this->requestValues();
         $names = (array)$node["breadcrumb"];
         $explainer = new Explainer($this->spec);
         $link = function ($keep) use ($query, $names) {
@@ -832,6 +971,8 @@ class SpecReport extends \koolreport\KoolReport
      * @param array $node A layout node with "widget"
      *
      * @return array
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function widgetParams($node)
     {
@@ -856,12 +997,19 @@ class SpecReport extends \koolreport\KoolReport
         if (Registry::widgetClass($node["widget"]) === "koolreport\\widgets\\koolphp\\Card") {
             unset($params["dataSource"], $params["dataStore"]);
         }
+        $strict = !empty($this->specOptions["strict"]);
+        if ($strict && in_array(Registry::widgetClass($node["widget"]), array("koolreport\\widgets\\koolphp\\Table", "koolreport\\datagrid\\DataTables"), true)) {
+            // Strict mode: data values are shown as text, whatever the store holds
+            $params["escapeHtml"] = true;
+        }
         if (isset($params["columns"]) && is_array($params["columns"])) {
             foreach ($params["columns"] as $column => $settings) {
                 if (is_array($settings) && isset($settings["format"]) && is_string($settings["format"])) {
                     $format = Expression::compile($settings["format"], $this->specParams, $this->extensions("functions"));
-                    $params["columns"][$column]["formatValue"] = function ($value, $row = null) use ($format) {
-                        return $format(array_merge(is_array($row) ? $row : array(), array("value" => $value)));
+                    $params["columns"][$column]["formatValue"] = function ($value, $row = null) use ($format, $strict) {
+                        $text = $format(array_merge(is_array($row) ? $row : array(), array("value" => $value)));
+                        // Tables print a formatValue result as HTML; in strict mode it is text
+                        return $strict ? htmlspecialchars((string)$text, ENT_QUOTES, "UTF-8") : $text;
                     };
                     unset($params["columns"][$column]["format"]);
                 }

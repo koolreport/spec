@@ -9,6 +9,9 @@
 
 namespace koolreport\spec;
 
+/**
+ * @internal Not part of the stable API: it may change in a 1.x release
+ */
 class Vocabulary
 {
     const VERSIONS = array(0, 1);
@@ -51,6 +54,11 @@ class Vocabulary
         'numberBucket' => 'koolreport\\processes\\NumberBucket',
         'aggregate' => 'koolreport\\processes\\AggregatedColumn',
         'appendRows' => 'koolreport\\processes\\AppendRow',
+        'columnsSort' => 'koolreport\\processes\\ColumnsSort',
+        'jsonSpread' => 'koolreport\\processes\\JsonSpread',
+        'shuffle' => 'koolreport\\processes\\Shuffle',
+        'transpose' => 'koolreport\\processes\\Transpose',
+        'typeAssure' => 'koolreport\\processes\\TypeAssure',
     );
     const JOINS = array(
         'inner' => 'koolreport\\processes\\Join',
@@ -116,6 +124,6 @@ class Vocabulary
         'DataTables' => 'koolreport\\datagrid\\DataTables',
         'PivotTable' => 'koolreport\\pivot\\widgets\\PivotTable',
     );
-    const WIDGET_NODE_KEYS = array('widget', 'data', 'note', 'when', 'drill');
+    const WIDGET_NODE_KEYS = array('widget', 'data', 'note', 'when', 'drill', 'id', 'span');
     const CONTROL_NAMES = array('text', 'select', 'radio', 'number', 'checkboxes', 'checkbox', 'date', 'dateRange');
 }

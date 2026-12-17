@@ -87,7 +87,7 @@ foreach (array(
     array("accumulate", array("total" => "amount"), "adds total = running total of amount"),
     array("difference", array("change" => "amount"), "adds change = change of amount from the previous row"),
     array("pivot", array("rows" => array("year"), "columns" => array("line"), "aggregates" => array("sum" => array("amount"))), "pivoted: rows year, columns line, sum of amount"),
-    array("cube", array("row" => "country", "column" => "status", "count" => "id"), "cross-tab of country by status, count of id"),
+    array("cube", array("row" => "country", "column" => "status", "count" => "id"), "cross-tab, rows by country and columns by status, count of id (total in {{all}})"),
 ) as $c) {
     $text = (new Explainer(array()))->describeStep($c[0], $c[1]);
     check("explain step $c[0]", $text === $c[2], $text);

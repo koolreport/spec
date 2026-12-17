@@ -13,8 +13,44 @@
 
 namespace koolreport\spec;
 
+/**
+ * @internal Not part of the stable API: it may change in a 1.x release
+ */
 class Registry
 {
+    /**
+     * Strict mode: the only widget settings a spec may give, and the kind of value each takes. Kept here, not
+     * read from the installed packages, so the boundary does not depend on their versions. Some widgets paste
+     * settings into JavaScript code or HTML attributes, hence the "code" kind (no quotes, backticks,
+     * backslashes or line breaks). Kinds: text, code, bool, int, number, column (a column name), columns,
+     * options, paging, list:<kind>.
+     */
+    const STRICT_SETTINGS = array(
+        '*' => array('title' => 'text', 'columns' => 'columns', 'options' => 'options', 'showFooter' => 'bool',
+            'height' => 'code', 'width' => 'code', 'colorScheme' => 'list:code'),
+        'koolreport\\widgets\\koolphp\\Table' => array('paging' => 'paging', 'showHeader' => 'bool',
+            'removeDuplicate' => 'list:column', 'headers' => 'headers'),
+        'koolreport\\datagrid\\DataTables' => array('plugins' => 'list:plugin', 'rowspan' => 'list:column'),
+        'koolreport\\widgets\\koolphp\\Card' => array('value' => 'column', 'baseValue' => 'column', 'format' => 'cardFormat'),
+        'koolreport\\amazing\\' => array('value' => 'column', 'baseValue' => 'column', 'format' => 'cardFormat'),
+        'koolreport\\pivot\\widgets\\' => array('rowDimension' => 'code', 'columnDimension' => 'code',
+            'measures' => 'list:code', 'rowCollapseLevels' => 'list:int', 'columnCollapseLevels' => 'list:int',
+            'totalName' => 'text', 'grandTotalName' => 'text', 'hideTotalRow' => 'bool', 'hideTotalColumn' => 'bool',
+            'hideSubtotalRow' => 'bool', 'hideSubtotalColumn' => 'bool'),
+    );
+    /**
+     * Strict mode: the DataTables plugins a spec may load by name (DataTables also takes .js and .css file paths)
+     */
+    const DATATABLES_PLUGINS = array('AutoFill', 'Buttons', 'ColReorder', 'FixedColumns', 'FixedHeader', 'KeyTable',
+        'Responsive', 'RowGroup', 'RowReorder', 'RowsGroup', 'Scroller', 'SearchPanes', 'Select');
+
+    /**
+     * Strict mode: the column settings a spec may give ("format" is an expression, checked as one)
+     */
+    const STRICT_COLUMN_SETTINGS = array('label' => 'text', 'type' => 'code', 'decimals' => 'int',
+        'prefix' => 'code', 'suffix' => 'code', 'decPoint' => 'code', 'thousandSep' => 'code', 'format' => 'expression',
+        'footer' => 'code', 'footerText' => 'text', 'cssStyle' => 'style');
+
     /**
      * Widget name prefixes: "google.PieChart" => koolreport\widgets\google\PieChart
      */
@@ -74,7 +110,7 @@ class Registry
         if (!is_array($step)) {
             return null;
         }
-        $keys = array_values(array_diff(array_keys($step), array("note")));
+        $keys = array_values(array_diff(array_keys($step), array("note", "id")));
         return count($keys) === 1 && is_string($keys[0]) ? $keys[0] : null;
     }
 
@@ -99,6 +135,12 @@ class Registry
         case "only":
         case "remove":
             return array_values($p);
+        case "shuffle":
+        case "transpose":
+        case "typeAssure":
+            return array();
+        case "columnsSort":
+            return array("{name}" => $p);
         case "pivot":
             $dimensions = array();
             foreach (array("rows" => "row", "columns" => "column") as $from => $to) {
@@ -109,6 +151,44 @@ class Registry
             return array("dimensions" => $dimensions, "aggregates" => array_map($joined, $p["aggregates"]));
         }
         return $p;
+    }
+
+    /**
+     * The KoolReport process class of a built-in step: the "transpose" step is Transpose, or Transpose2 when its
+     * value is "firstColumn"
+     *
+     * @param string $name The step name
+     * @param mixed  $p    Its settings
+     *
+     * @return string class name
+     */
+    public static function stepClass($name, $p)
+    {
+        if ($name === "transpose" && $p === "firstColumn") {
+            return "koolreport\\processes\\Transpose2";
+        }
+        return static::$steps[$name];
+    }
+
+    /**
+     * The columns a group step keeps: its "by" columns, then the aggregated ones in the order given. KoolReport's
+     * Group keeps every column (a column it does not aggregate holds the group's first value), so the report and
+     * the ejected code pipe an OnlyColumn after it: a spec's group shows only what it means.
+     *
+     * @param array $p The group step's settings
+     *
+     * @return array list of column names
+     */
+    public static function groupColumns($p)
+    {
+        $columns = array();
+        foreach (is_array($p) ? $p : array() as $key => $value) {
+            if (in_array($key, array("by", "sum", "count", "avg", "min", "max"), true)) {
+                $columns = array_merge($columns, array_map("strval", (array)$value));
+            }
+        }
+        $by = isset($p["by"]) ? array_map("strval", (array)$p["by"]) : array();
+        return array_values(array_unique(array_merge($by, $columns)));
     }
 
     /**
@@ -208,5 +288,176 @@ class Registry
         }
         $fq = ltrim($name, "\\");
         return stripos($fq, "koolreport\\") === 0 ? $fq : null;
+    }
+
+    /**
+     * The layout's nodes in order, those of a row in its place, each with the row's "when" merged into its own (a
+     * node may not name a param its row's "when" names, so nothing is lost). Rows themselves are left out: they
+     * show nothing but their nodes.
+     *
+     * @param mixed $layout The spec's "layout"
+     *
+     * @return array path ("layout[1]", "layout[2].row[0]") => node
+     */
+    public static function layoutNodes($layout)
+    {
+        $nodes = array();
+        foreach (is_array($layout) ? $layout : array() as $i => $node) {
+            if (!is_array($node) || !isset($node["row"]) || !is_array($node["row"])) {
+                $nodes["layout[$i]"] = $node;
+                continue;
+            }
+            foreach ($node["row"] as $j => $child) {
+                if (is_array($child) && isset($node["when"]) && is_array($node["when"])) {
+                    $child["when"] = $node["when"] + (isset($child["when"]) && is_array($child["when"]) ? $child["when"] : array());
+                }
+                $nodes["layout[$i].row[$j]"] = $child;
+            }
+        }
+        return $nodes;
+    }
+
+    /**
+     * The width of each node of a row in twelfths: its "span", or a share of what the others leave
+     *
+     * @param array $row The row's nodes
+     *
+     * @return array list of spans, 1-12
+     */
+    public static function rowSpans($row)
+    {
+        $left = 12;
+        $free = 0;
+        foreach ($row as $node) {
+            if (is_array($node) && isset($node["span"]) && is_int($node["span"])) {
+                $left -= $node["span"];
+            } else {
+                $free++;
+            }
+        }
+        $spans = array();
+        $share = $free ? intdiv(max($left, 0), $free) : 0;
+        $extra = $free ? max($left, 0) % $free : 0;
+        foreach ($row as $node) {
+            if (is_array($node) && isset($node["span"]) && is_int($node["span"])) {
+                $spans[] = $node["span"];
+            } else {
+                $spans[] = max(1, $share + ($extra-- > 0 ? 1 : 0));
+            }
+        }
+        return $spans;
+    }
+
+    /**
+     * The spec without its "x-" keys: data for editors and other tools (a note, a position, a collapsed state),
+     * which the runtime, the validator, the explanation and eject ignore. They are taken from the spec's own
+     * objects (the top level, about, params, stores, steps, nodes, drill, column settings), never from maps
+     * keyed by names (store, param and column names, renames, rows) or from what goes to a chart library
+     * ("options"), where a key is data.
+     *
+     * @param mixed $spec A decoded spec
+     *
+     * @return mixed The same spec without "x-" keys (anything that is not an object comes back unchanged)
+     */
+    public static function withoutEditorKeys($spec)
+    {
+        $spec = static::dropEditorKeys($spec);
+        if (!is_array($spec)) {
+            return $spec;
+        }
+        foreach (array("about", "params", "data", "layout") as $part) {
+            if (!isset($spec[$part]) || !is_array($spec[$part])) {
+                continue;
+            }
+            if ($part === "about") {
+                $spec[$part] = static::dropEditorKeys($spec[$part]);
+                continue;
+            }
+            foreach ($spec[$part] as $name => $item) {
+                if ($part === "params") {
+                    $item = static::dropEditorKeys($item);
+                    if (is_array($item) && isset($item["options"]) && is_array($item["options"])) {
+                        $item["options"] = static::dropEditorKeys($item["options"]);   // {"data", "label", "value"}
+                        foreach ($item["options"] as $k => $choice) {
+                            if (is_int($k)) {
+                                $item["options"][$k] = static::dropEditorKeys($choice);   // {"label", "value"}
+                            }
+                        }
+                    }
+                } elseif ($part === "data") {
+                    $item = static::storeWithoutEditorKeys($item);
+                } else {
+                    $item = static::nodeWithoutEditorKeys($item);
+                }
+                $spec[$part][$name] = $item;
+            }
+        }
+        return $spec;
+    }
+
+    protected static function storeWithoutEditorKeys($store)
+    {
+        $store = static::dropEditorKeys($store);
+        if (!is_array($store)) {
+            return $store;
+        }
+        if (isset($store["join"])) {
+            $store["join"] = static::dropEditorKeys($store["join"]);
+        }
+        if (isset($store["steps"]) && is_array($store["steps"])) {
+            foreach ($store["steps"] as $i => $step) {
+                $step = static::dropEditorKeys($step);
+                if (is_array($step) && isset($step["group"])) {
+                    $step["group"] = static::dropEditorKeys($step["group"]);
+                }
+                foreach (array("numberBucket", "dateFormat") as $kind) {   // column => settings
+                    if (is_array($step) && isset($step[$kind]) && is_array($step[$kind])) {
+                        foreach ($step[$kind] as $col => $settings) {
+                            $step[$kind][$col] = static::dropEditorKeys($settings);
+                        }
+                    }
+                }
+                $store["steps"][$i] = $step;
+            }
+        }
+        return $store;
+    }
+
+    protected static function nodeWithoutEditorKeys($node)
+    {
+        $node = static::dropEditorKeys($node);
+        if (!is_array($node)) {
+            return $node;
+        }
+        if (isset($node["drill"])) {
+            $node["drill"] = static::dropEditorKeys($node["drill"]);
+        }
+        if (isset($node["row"]) && is_array($node["row"])) {
+            foreach ($node["row"] as $j => $child) {
+                $node["row"][$j] = static::nodeWithoutEditorKeys($child);
+            }
+        }
+        if (isset($node["columns"]) && is_array($node["columns"])) {
+            foreach ($node["columns"] as $col => $settings) {
+                if (is_string($col)) {
+                    $node["columns"][$col] = static::dropEditorKeys($settings);
+                }
+            }
+        }
+        return $node;
+    }
+
+    // An object's own "x-" keys; a list or a value comes back as it is
+    protected static function dropEditorKeys($object)
+    {
+        if (!is_array($object)) {
+            return $object;
+        }
+        foreach (array_keys($object) as $key) {
+            if (is_string($key) && strncmp($key, "x-", 2) === 0) {
+                unset($object[$key]);
+            }
+        }
+        return $object;
     }
 }

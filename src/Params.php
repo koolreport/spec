@@ -39,6 +39,8 @@ class Params
      * @param array $defs    The spec's "params"
      * @param array $given   Request values: name => value; undeclared names are ignored
      * @param array $options SpecReport options: today, timezone, weekStart
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function __construct($defs, $given = array(), $options = array())
     {
@@ -69,6 +71,8 @@ class Params
      * @param mixed $value The value
      *
      * @return array array(bool valid, mixed typed value, bool is "all")
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function coerce($def, $value)
     {
@@ -180,6 +184,8 @@ class Params
 
     /**
      * An input's type ("string" when it names none)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function typeOf($def)
     {
@@ -191,6 +197,8 @@ class Params
      *
      * A range means its first day as "min" ("min": "last 12 months") and its last as "max". The input form's
      * date pickers use the same days.
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function dateLimit($def, $bound)
     {
@@ -269,6 +277,8 @@ class Params
      * @param array  $choices List of array(value, label)
      *
      * @return void
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function restrict($name, $choices)
     {
@@ -325,6 +335,8 @@ class Params
      * @param string $name The param
      *
      * @return array|null
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function choices($name)
     {
@@ -346,6 +358,8 @@ class Params
 
     /**
      * The declarations, name => definition
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function defs()
     {
@@ -354,6 +368,8 @@ class Params
 
     /**
      * Typed values, name => value
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function values()
     {
@@ -362,6 +378,8 @@ class Params
 
     /**
      * Whether a param is set to "all"
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function isAll($name)
     {
@@ -370,6 +388,8 @@ class Params
 
     /**
      * Whether a param is "all" or empty, so that a filter on it should be dropped
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function isUnset($name)
     {
@@ -379,12 +399,17 @@ class Params
 
     /**
      * Values that were not valid and were replaced by the default: name => message
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function notices()
     {
         return $this->notices;
     }
 
+    /**
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
     public function today()
     {
         return $this->today;
@@ -569,6 +594,8 @@ class Params
      * @param mixed $value The value
      *
      * @return array|null array(name, part or null), null when it is not a reference
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public static function reference($value)
     {
@@ -586,6 +613,8 @@ class Params
      *                      "IN (:x)" stays valid SQL), and a range end is the end of its day
      *
      * @return mixed
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function get($ref, $forSql = false)
     {
@@ -622,6 +651,8 @@ class Params
      * @param string $name The param
      *
      * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function display($name)
     {
@@ -653,6 +684,8 @@ class Params
      * @param string $text The text
      *
      * @return string
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
      */
     public function interpolate($text)
     {

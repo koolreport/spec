@@ -57,4 +57,9 @@ return array(
             ),
         ),
     ),
+    "import" => array(
+        "usage" => "{name} import <ReportName.php> [ReportName.view.php]",
+        "summary" => "Read back the spec of a report ejected from a spec (the koolreport-spec block at the end of its class), to edit it as a spec again. Says which file was changed since ejection: those changes are not read back.",
+        "cli" => "Prints the spec as JSON; notes go to stderr. Hand-written KoolReport PHP has no spec block and is refused.",
+    ),
 );

@@ -6,6 +6,7 @@
  *
  *   koolreport-spec explain report.json [--html]
  *   koolreport-spec eject report.json ClassName [dir] [--framework=laravel]
+ *   koolreport-spec import ReportName.php [ReportName.view.php] > report.json
  */
 // The project's autoloader: installed with Composer, this file is vendor/koolreport/spec/bin/koolreport-spec.
 // KOOLREPORT_AUTOLOAD=/path/to/vendor/autoload.php for any other layout.
@@ -64,6 +65,23 @@ try {
         echo ($route === null ? "Fill in the data source credentials in {$positional[1]}.php. " : "Data sources are the app's connections (config/database.php). ")
             . "Extensions registered in PHP are not known on the\n"
             . "command line: eject from PHP with the same options (\\koolreport\\spec\\Ejector::eject) to copy them.\n";
+        exit(0);
+    }
+    if ($command === "import") {
+        $files = array();
+        foreach ($positional as $path) {
+            if (!is_file($path)) {
+                fwrite(STDERR, "$path: no such file\n");
+                exit(1);
+            }
+            $files[basename($path)] = file_get_contents($path);   // read as text: the PHP is never run
+        }
+        $back = \koolreport\spec\Ejector::import($files);
+        foreach ($back["edited"] as $edited) {
+            fwrite(STDERR, "$edited was changed after it was ejected: those changes are not in the spec\n");
+        }
+        // the block's own text, where {} is still {}; slashes and non-ASCII written plainly again
+        echo json_encode(json_decode($back["json"]), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
         exit(0);
     }
     $spec = \koolreport\spec\SpecReport::load($file);

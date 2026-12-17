@@ -77,3 +77,28 @@ check("a setting given a kind of value its widget does not work with is a warnin
     && $paging(10) === array("Table setting \"paging\" takes array|bool, not a number. true or an array turns paging on.")
     && $paging(true) === array() && $paging(false) === array() && $paging(array("pageSize" => 5)) === array(),
     json_encode(array($paging("yes"), $paging(10), $paging(false))));
+// Editors label their forms and assistants read what each property means: every property has a title and a
+// description, on itself or on the definition it refers to
+$schemaDoc = json_decode(file_get_contents("$root/schema/report-spec.schema.json"), true);
+$undescribed = array();
+$describe = function ($node, $pointer) use (&$describe, &$undescribed, $schemaDoc) {
+    if (!is_array($node)) {
+        return;
+    }
+    foreach (isset($node["properties"]) && is_array($node["properties"]) ? $node["properties"] : array() as $name => $p) {
+        $target = $p;
+        if (isset($p['$ref']) && strpos($p['$ref'], '#/$defs/') === 0) {
+            $target = $p + $schemaDoc['$defs'][substr($p['$ref'], 8)];
+        }
+        foreach (array("title", "description") as $key) {
+            if (!isset($target[$key]) || !is_string($target[$key]) || trim($target[$key]) === "") {
+                $undescribed[] = "$pointer/$name: $key";
+            }
+        }
+    }
+    foreach ($node as $k => $v) {
+        $describe($v, "$pointer/$k");
+    }
+};
+$describe($schemaDoc, "");
+check("schema: every property has a title and a description", $undescribed === array(), implode(", ", $undescribed));

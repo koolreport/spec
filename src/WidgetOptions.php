@@ -14,6 +14,9 @@
 
 namespace koolreport\spec;
 
+/**
+ * @internal Not part of the stable API: it may change in a 1.x release
+ */
 class WidgetOptions
 {
     /**

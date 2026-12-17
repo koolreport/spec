@@ -11,9 +11,13 @@
   "additionalProperties": false,
   "properties": {
     "$schema": {
+      "title": "Schema",
+      "description": "The URL of this JSON Schema, for editors that validate as you type",
       "type": "string"
     },
     "version": {
+      "title": "Spec version",
+      "description": "1 for this format; 0, or none, is read the same",
       "enum": [
         0,
         1
@@ -21,37 +25,53 @@
       "x-doc": "`1`; `0` (or no `version`) is read the same"
     },
     "title": {
+      "title": "Title",
+      "description": "Shown as the page heading; {param} is replaced by the param's value",
       "type": "string",
       "x-doc": "shown as the page heading; `{param}` is replaced by the param's value"
     },
     "about": {
+      "title": "About this report",
       "type": "object",
       "description": "Shown folded under the title: what the report is for, what its terms mean, what it assumes",
       "properties": {
         "purpose": {
+          "title": "Purpose",
+          "description": "What the report is for and who reads it",
           "type": "string"
         },
         "request": {
+          "title": "Request",
           "type": "string",
           "description": "The request the report was made from, in its author's words"
         },
         "definitions": {
+          "title": "Definitions",
+          "description": "Term => what it means in this report, e.g. \"Revenue\" => \"quantity \u00d7 unit price, cancelled orders excluded\"",
           "type": "object",
           "additionalProperties": {
             "type": "string"
           }
         },
         "assumptions": {
+          "title": "Assumptions",
+          "description": "Choices made where the request was not exact, e.g. \"Months are by order date\"",
           "type": "array",
           "items": {
             "type": "string"
           }
         }
       },
+      "patternProperties": {
+        "^x-": {
+          "description": "Data for editors and other tools; the runtime ignores it"
+        }
+      },
       "additionalProperties": false,
       "x-doc": "`{\"purpose\": ..., \"request\": ..., \"definitions\": {\"term\": \"meaning\"}, \"assumptions\": [...]}`, shown folded under the title"
     },
     "params": {
+      "title": "Inputs",
       "type": "object",
       "description": "Report inputs. A param with a label is shown in the input form. Values come from the URL (GET) or PHP; undeclared values are ignored, invalid ones fall back to the default with a notice",
       "propertyNames": {
@@ -61,6 +81,8 @@
         "type": "object",
         "properties": {
           "type": {
+            "title": "Type",
+            "description": "The kind of value: string, number, integer, boolean, date (YYYY-MM-DD), dateRange (a start and an end date), list (several values)",
             "enum": [
               "string",
               "number",
@@ -77,14 +99,19 @@
             }
           },
           "label": {
+            "title": "Label",
+            "description": "Shown on the param's control. A param without a label is not in the input form: it is set from the URL or PHP only",
             "type": "string",
             "x-doc": "shown on its control; params without a label are not in the form (set from the URL or PHP only)"
           },
           "default": {
+            "title": "Default",
             "description": "A value of the type; for date/dateRange also a relative date (\"last 12 months\", \"current quarter\", \"year to date\"); \"all\" with allowAll",
             "x-doc": "a value of the type; a relative date for `date`/`dateRange`; `\"all\"` with `allowAll`. Give every param a default, so the report shows something before anyone chooses"
           },
           "options": {
+            "title": "Choices",
+            "description": "The allowed values: a list ([5, 10, 20] or [{\"value\": \"S\", \"label\": \"Small\"}]), or a data store's column ({\"data\": \"countries\", \"value\": \"country\"})",
             "oneOf": [
               {
                 "type": "array",
@@ -106,6 +133,8 @@
                       ],
                       "properties": {
                         "value": {
+                          "title": "Value",
+                          "description": "The value the param takes",
                           "type": [
                             "string",
                             "number",
@@ -114,7 +143,14 @@
                           ]
                         },
                         "label": {
+                          "title": "Label",
+                          "description": "What the person choosing sees",
                           "type": "string"
+                        }
+                      },
+                      "patternProperties": {
+                        "^x-": {
+                          "description": "Data for editors and other tools; the runtime ignores it"
                         }
                       },
                       "additionalProperties": false
@@ -130,13 +166,24 @@
                 ],
                 "properties": {
                   "data": {
+                    "title": "Data store",
+                    "description": "The data store whose rows are the choices",
                     "type": "string"
                   },
                   "value": {
+                    "title": "Value column",
+                    "description": "The column holding the values",
                     "type": "string"
                   },
                   "label": {
+                    "title": "Label column",
+                    "description": "The column holding what the person choosing sees; the value column when not given",
                     "type": "string"
+                  }
+                },
+                "patternProperties": {
+                  "^x-": {
+                    "description": "Data for editors and other tools; the runtime ignores it"
                   }
                 },
                 "additionalProperties": false
@@ -145,10 +192,14 @@
             "x-doc": "the allowed values: `[5, 10, 20]`, `[{\"value\": \"S\", \"label\": \"Small\"}]`, or from a data store: `{\"data\": \"countries\", \"value\": \"country\", \"label\": \"countryName\"}`"
           },
           "allowAll": {
+            "title": "Allow All",
+            "description": "Adds \"All\" to the choices: the param then means no restriction, and a filter on it is dropped",
             "type": "boolean",
             "x-doc": "adds \"All\": the param then means \"no restriction\" (see below)"
           },
           "dependsOn": {
+            "title": "Depends on",
+            "description": "Params the choices' data store reads (a city list that follows the country). Changing them reloads the choices",
             "type": "array",
             "minItems": 1,
             "items": {
@@ -157,6 +208,8 @@
             "x-doc": "params the `options` store reads, e.g. a city list that follows the country. Changing them reloads the choices; a value no longer among them goes back to the default"
           },
           "min": {
+            "title": "Minimum",
+            "description": "The lowest value allowed: a number, or for dates YYYY-MM-DD or a relative date",
             "oneOf": [
               {
                 "type": "number"
@@ -172,6 +225,8 @@
             ]
           },
           "max": {
+            "title": "Maximum",
+            "description": "The highest value allowed: a number, or for dates YYYY-MM-DD or a relative date",
             "oneOf": [
               {
                 "type": "number"
@@ -183,6 +238,8 @@
             ]
           },
           "control": {
+            "title": "Control",
+            "description": "The input control instead of the automatic one; select, radio and checkboxes need choices",
             "enum": [
               "text",
               "number",
@@ -226,8 +283,14 @@
             }
           },
           "note": {
-            "type": "string",
-            "description": "Why this is here, for people reading the spec; shown by the explanation"
+            "title": "Note",
+            "description": "Why this is here, for people reading the spec; shown by the explanation",
+            "type": "string"
+          }
+        },
+        "patternProperties": {
+          "^x-": {
+            "description": "Data for editors and other tools; the runtime ignores it"
           }
         },
         "additionalProperties": false
@@ -235,6 +298,8 @@
       "x-doc": "the report's inputs (below)"
     },
     "data": {
+      "title": "Data",
+      "description": "Data store name => where its rows come from and the steps applied to them. Widgets show data stores",
       "type": "object",
       "minProperties": 1,
       "propertyNames": {
@@ -246,6 +311,8 @@
       "x-doc": "data store name => definition (below)"
     },
     "layout": {
+      "title": "Layout",
+      "description": "What the page shows, in order: headings, texts, widgets, rows, an input form, download links",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -254,8 +321,15 @@
       "x-doc": "list of nodes, rendered in order (below)"
     }
   },
+  "patternProperties": {
+    "^x-": {
+      "description": "Data for editors and other tools; the runtime ignores it"
+    }
+  },
   "$defs": {
     "columns": {
+      "title": "Columns",
+      "description": "A column name, or a list of them",
       "oneOf": [
         {
           "type": "string"
@@ -269,18 +343,20 @@
       ]
     },
     "bindings": {
+      "title": "Values",
       "type": "object",
       "description": "\":name\" => literal value, or a param reference: \"@param\", \"@range.start\" / \"@range.end\" for a dateRange, \"@param.all\" (1 or 0) for a param with allowAll"
     },
     "steps": {
-      "description": "The steps, applied in order; each is an object with one step key and an optional \"note\". The reviewed steps are described below. Any other name is allowed here because steps registered in PHP (options \"extensions\") have their own names: koolreport/spec's validator checks that a name is built in or registered.",
+      "title": "Steps",
+      "description": "The steps, applied in order; each is an object with one step key and an optional \"note\" and \"id\". The reviewed steps are described below. Any other name is allowed here because steps registered in PHP (options \"extensions\") have their own names: koolreport/spec's validator checks that a name is built in or registered.",
       "type": "array",
       "items": {
         "type": "object",
         "minProperties": 1,
-        "maxProperties": 2,
         "properties": {
           "filter": {
+            "title": "Filter rows",
             "type": "array",
             "items": {
               "type": "array",
@@ -334,36 +410,59 @@
             "x-process": "koolreport\\processes\\Filter"
           },
           "group": {
+            "title": "Group",
+            "description": "One row per value (or combination of values) of the \"by\" columns, with sums, counts, averages, minimums or maximums of other columns. Only the \"by\" and aggregated columns remain; aggregated columns keep their names",
             "type": "object",
+            "minProperties": 1,
             "required": [
               "by"
             ],
             "properties": {
               "by": {
+                "title": "Group by",
+                "description": "The column, or columns, that make a group",
                 "$ref": "#/$defs/columns"
               },
               "sum": {
+                "title": "Sum",
+                "description": "The columns to take the sum of in each group",
                 "$ref": "#/$defs/columns"
               },
               "count": {
+                "title": "Count",
+                "description": "The columns to take the count of values of in each group",
                 "$ref": "#/$defs/columns"
               },
               "avg": {
+                "title": "Average",
+                "description": "The columns to take the average of in each group",
                 "$ref": "#/$defs/columns"
               },
               "min": {
+                "title": "Minimum",
+                "description": "The columns to take the lowest value of in each group",
                 "$ref": "#/$defs/columns"
               },
               "max": {
+                "title": "Maximum",
+                "description": "The columns to take the highest value of in each group",
                 "$ref": "#/$defs/columns"
               }
             },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
             "additionalProperties": false,
-            "x-doc": "`{\"by\": \"country\" or [\"country\", \"city\"], \"sum\": [\"amount\"], \"count\": [\"id\"], \"avg\": [...], \"min\": [...], \"max\": [...]}`; aggregated columns keep their names",
+            "x-doc": "`{\"by\": \"country\" or [\"country\", \"city\"], \"sum\": [\"amount\"], \"count\": [\"id\"], \"avg\": [...], \"min\": [...], \"max\": [...]}`; only the `by` and aggregated columns remain, aggregated ones keeping their names",
             "x-process": "koolreport\\processes\\Group"
           },
           "sort": {
+            "title": "Sort",
+            "description": "Column => \"asc\" or \"desc\"; the first column sorts first",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "enum": [
                 "asc",
@@ -374,6 +473,8 @@
             "x-process": "koolreport\\processes\\Sort"
           },
           "limit": {
+            "title": "Limit rows",
+            "description": "Keep the first rows: a number, [count, skip], or an integer param (\"@top\")",
             "oneOf": [
               {
                 "type": "integer",
@@ -397,7 +498,10 @@
             "x-process": "koolreport\\processes\\Limit"
           },
           "calculate": {
+            "title": "Calculated columns",
+            "description": "New column => an expression over the row, e.g. \"MSRP - buyPrice\" or \"first & ' ' & last\"",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "string",
               "description": "expression"
@@ -406,7 +510,10 @@
             "x-process": "koolreport\\processes\\CalculatedColumn"
           },
           "meta": {
+            "title": "Column settings",
+            "description": "Column => how it is shown: type, label, prefix, suffix, decimals",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "object"
             },
@@ -414,7 +521,10 @@
             "x-process": "koolreport\\processes\\ColumnMeta"
           },
           "rename": {
+            "title": "Rename columns",
+            "description": "Column => its new name",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "string"
             },
@@ -422,6 +532,8 @@
             "x-process": "koolreport\\processes\\ColumnRename"
           },
           "only": {
+            "title": "Keep columns",
+            "description": "The columns to keep, in this order; the others are dropped",
             "type": "array",
             "items": {
               "type": "string"
@@ -433,6 +545,8 @@
             "x-process": "koolreport\\processes\\OnlyColumn"
           },
           "remove": {
+            "title": "Remove columns",
+            "description": "The columns to drop",
             "type": "array",
             "items": {
               "type": "string"
@@ -440,7 +554,10 @@
             "x-process": "koolreport\\processes\\RemoveColumn"
           },
           "timeBucket": {
+            "title": "Dates into periods",
+            "description": "Date column => the period its values are put into: date, week, month, quarter, year, or a part (hourofday, dayofweek, dayofmonth, monthofyear, hour)",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "enum": [
                 "date",
@@ -471,7 +588,10 @@
             "x-process": "koolreport\\processes\\TimeBucket"
           },
           "numberRange": {
+            "title": "Numbers into named ranges",
+            "description": "Column => range name => [from, to) (null for an open end); the value is replaced by the range's name",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "object",
               "additionalProperties": {
@@ -490,7 +610,10 @@
             "x-process": "koolreport\\processes\\NumberRange"
           },
           "valueMap": {
+            "title": "Map values",
+            "description": "Column => old value => new value",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "object"
             },
@@ -498,7 +621,10 @@
             "x-process": "koolreport\\processes\\ValueMap"
           },
           "accumulate": {
+            "title": "Running total",
+            "description": "New column => the column whose running total it holds",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "string"
             },
@@ -506,7 +632,10 @@
             "x-process": "koolreport\\processes\\AccumulativeColumn"
           },
           "difference": {
+            "title": "Change from previous row",
+            "description": "New column => the column whose change from the previous row it holds",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "string"
             },
@@ -514,39 +643,120 @@
             "x-process": "koolreport\\processes\\DifferenceColumn"
           },
           "pivot": {
+            "title": "Pivot",
+            "description": "Summarize by row and column dimensions for a PivotTable widget, the only widget that can show the result (needs koolreport/pivot)",
             "type": "object",
+            "minProperties": 1,
             "required": [
               "aggregates"
             ],
             "properties": {
               "rows": {
+                "title": "Row dimensions",
+                "description": "The columns along the rows",
                 "$ref": "#/$defs/columns"
               },
               "columns": {
+                "title": "Column dimensions",
+                "description": "The columns along the columns",
                 "$ref": "#/$defs/columns"
               },
               "aggregates": {
+                "title": "Measures",
+                "description": "Aggregate => columns, e.g. {\"sum\": [\"sales\"], \"count\": [\"orderNumber\"]}",
                 "type": "object"
               }
             },
-            "x-doc": "`{\"rows\": [\"year\"], \"columns\": [\"productLine\"], \"aggregates\": {\"sum\": [\"sales\"]}}` (koolreport/pivot)",
+            "x-doc": "`{\"rows\": [\"year\"], \"columns\": [\"productLine\"], \"aggregates\": {\"sum\": [\"sales\"]}}`: only for a `PivotTable` (koolreport/pivot); for a Table or chart use `cube`",
             "x-process": "koolreport\\pivot\\processes\\Pivot"
           },
           "cube": {
+            "title": "Cross table",
+            "description": "An aggregate by the values of a row column and/or a column column, one column per value, for a Table or chart (needs koolreport/cube); the total column is \"{{all}}\"",
             "type": "object",
-            "required": [
-              "row",
-              "column"
+            "minProperties": 1,
+            "properties": {
+              "row": {
+                "title": "Row column",
+                "description": "One row per value of this column",
+                "type": "string"
+              },
+              "column": {
+                "title": "Column column",
+                "description": "One column per value of this column",
+                "type": "string"
+              },
+              "sum": {
+                "title": "Sum",
+                "description": "The column to aggregate in each cell (sum)",
+                "type": "string"
+              },
+              "count": {
+                "title": "Count",
+                "description": "The column to count in each cell (count)",
+                "type": "string"
+              },
+              "avg": {
+                "title": "Average",
+                "description": "The column to aggregate in each cell (avg)",
+                "type": "string"
+              },
+              "min": {
+                "title": "Min",
+                "description": "The column to aggregate in each cell (min)",
+                "type": "string"
+              },
+              "max": {
+                "title": "Max",
+                "description": "The column to aggregate in each cell (max)",
+                "type": "string"
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "sum"
+                ]
+              },
+              {
+                "required": [
+                  "count"
+                ]
+              },
+              {
+                "required": [
+                  "avg"
+                ]
+              },
+              {
+                "required": [
+                  "min"
+                ]
+              },
+              {
+                "required": [
+                  "max"
+                ]
+              }
             ],
-            "x-doc": "`{\"row\": \"country\", \"column\": \"status\", \"count\": \"orderNumber\"}` (koolreport/cube)",
+            "x-doc": "`{\"row\": \"country\", \"column\": \"status\", \"count\": \"orderNumber\"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional (koolreport/cube)",
             "x-process": "koolreport\\cube\\processes\\Cube"
           },
           "note": {
-            "type": "string",
-            "description": "Why this is here, for people reading the spec; shown by the explanation"
+            "title": "Note",
+            "description": "Why this is here, for people reading the spec; shown by the explanation",
+            "type": "string"
           },
           "copy": {
+            "title": "Copy columns",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "string"
             },
@@ -555,7 +765,9 @@
             "x-process": "koolreport\\processes\\CopyColumn"
           },
           "rowNumber": {
+            "title": "Row number",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "integer"
             },
@@ -564,7 +776,10 @@
             "x-process": "koolreport\\processes\\RowNumColumn"
           },
           "textCase": {
+            "title": "Text case",
+            "description": "Case => the columns to change: upper, lower, first-cap (first letter), all-cap (each word)",
             "type": "object",
+            "minProperties": 1,
             "propertyNames": {
               "enum": [
                 "upper",
@@ -591,6 +806,8 @@
             "x-process": "koolreport\\processes\\StringCase"
           },
           "trim": {
+            "title": "Trim spaces",
+            "description": "The text columns to remove spaces around the values from",
             "type": "array",
             "items": {
               "type": "string"
@@ -600,7 +817,9 @@
             "x-process": "koolreport\\processes\\StringTrim"
           },
           "dateFormat": {
+            "title": "Format dates",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "oneOf": [
                 {
@@ -613,10 +832,19 @@
                   ],
                   "properties": {
                     "from": {
+                      "title": "From format",
+                      "description": "The PHP date format the values are in",
                       "type": "string"
                     },
                     "to": {
+                      "title": "To format",
+                      "description": "The PHP date format to show them in",
                       "type": "string"
+                    }
+                  },
+                  "patternProperties": {
+                    "^x-": {
+                      "description": "Data for editors and other tools; the runtime ignores it"
                     }
                   },
                   "additionalProperties": false
@@ -628,7 +856,9 @@
             "x-process": "koolreport\\processes\\DateTimeFormat"
           },
           "numberBucket": {
+            "title": "Numbers into equal ranges",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "object",
               "required": [
@@ -636,26 +866,45 @@
               ],
               "properties": {
                 "step": {
+                  "title": "Step",
+                  "description": "The width of each range, e.g. 1000",
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
                 "formatString": {
+                  "title": "Label format",
+                  "description": "How a range is written: {from} and {to} are its ends, e.g. \"{from} - {to}\"",
                   "type": "string"
                 },
                 "decimals": {
+                  "title": "Decimals",
+                  "description": "Decimals of the range ends",
                   "type": "integer"
                 },
                 "prefix": {
+                  "title": "Prefix",
+                  "description": "Written before each end, e.g. \"$\"",
                   "type": "string"
                 },
                 "suffix": {
+                  "title": "Suffix",
+                  "description": "Written after each end",
                   "type": "string"
                 },
                 "thousandSeparator": {
+                  "title": "Thousands separator",
+                  "description": "Between groups of thousands, e.g. \",\"",
                   "type": "string"
                 },
                 "decimalPoint": {
+                  "title": "Decimal point",
+                  "description": "Before the decimals, e.g. \".\"",
                   "type": "string"
+                }
+              },
+              "patternProperties": {
+                "^x-": {
+                  "description": "Data for editors and other tools; the runtime ignores it"
                 }
               },
               "additionalProperties": false
@@ -665,7 +914,9 @@
             "x-process": "koolreport\\processes\\NumberBucket"
           },
           "aggregate": {
+            "title": "Total over all rows",
             "type": "object",
+            "minProperties": 1,
             "additionalProperties": {
               "type": "array",
               "prefixItems": [
@@ -690,6 +941,8 @@
             "x-process": "koolreport\\processes\\AggregatedColumn"
           },
           "appendRows": {
+            "title": "Append rows",
+            "description": "A row, or a list of rows, added at the end (a total row, for one)",
             "oneOf": [
               {
                 "type": "object"
@@ -704,12 +957,84 @@
             ],
             "x-doc": "`{\"region\": \"Total\", \"amount\": 0}` or a list of rows, added at the end",
             "x-process": "koolreport\\processes\\AppendRow"
+          },
+          "columnsSort": {
+            "title": "Sort columns",
+            "description": "Orders the columns by name: asc or desc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "x-phrases": {
+              "asc": "A to Z",
+              "desc": "Z to A"
+            },
+            "x-doc": "`\"asc\"` or `\"desc\"`: the columns ordered by name",
+            "x-process": "koolreport\\processes\\ColumnsSort"
+          },
+          "jsonSpread": {
+            "title": "Spread JSON",
+            "description": "Columns holding a JSON object: each key becomes a column \"column.key\"; a list names the keys to keep",
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                "minProperties": 1
+              }
+            ],
+            "x-doc": "`[\"info\"]`, or `{\"info\": [\"name\", \"city\"]}` for some keys: adds columns `info.name`, `info.city`",
+            "x-process": "koolreport\\processes\\JsonSpread"
+          },
+          "shuffle": {
+            "title": "Shuffle rows",
+            "description": "Puts the rows in a random order",
+            "const": true,
+            "x-doc": "`true`: the rows in a random order",
+            "x-process": "koolreport\\processes\\Shuffle"
+          },
+          "transpose": {
+            "title": "Transpose",
+            "description": "Swaps rows and columns. true: the columns become c0 (the old column labels), c1, c2...; \"firstColumn\": the values of the first column become the column names",
+            "enum": [
+              true,
+              "firstColumn"
+            ],
+            "x-doc": "`true` (columns c0, c1, ...) or `\"firstColumn\"` (the first column's values name the columns)",
+            "x-process": "koolreport\\processes\\Transpose"
+          },
+          "typeAssure": {
+            "title": "Make numbers numbers",
+            "description": "Turns text values into numbers in the columns whose type is number (set by meta or the source)",
+            "const": true,
+            "x-doc": "`true`: text such as \"12\" becomes 12 in number columns",
+            "x-process": "koolreport\\processes\\TypeAssure"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "patternProperties": {
+          "^x-": {
+            "description": "Data for editors and other tools; the runtime ignores it"
           }
         },
         "additionalProperties": {
           "description": "A step registered in PHP by the developer (option \"extensions\"); the runtime validator checks its name"
         },
-        "description": "One step: an object with one step key (built in, or registered in PHP), plus an optional \"note\""
+        "description": "One step: an object with one step key (built in, or registered in PHP), plus an optional \"note\" and \"id\""
       }
     },
     "store": {
@@ -721,20 +1046,32 @@
           ],
           "properties": {
             "source": {
+              "title": "Data source",
+              "description": "The name of a data source configured in PHP (a database, a CSV file, ...)",
               "type": "string"
             },
             "query": {
+              "title": "Query",
+              "description": "The SQL run on the data source; :name placeholders take values from \"params\"",
               "type": "string"
             },
             "params": {
+              "title": "Query values",
               "$ref": "#/$defs/bindings"
             },
             "steps": {
+              "title": "Steps",
               "$ref": "#/$defs/steps"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -755,17 +1092,28 @@
           ],
           "properties": {
             "dataset": {
+              "title": "Dataset",
+              "description": "The name of a dataset registered in PHP: a query the developer wrote and reviewed",
               "type": "string"
             },
             "params": {
+              "title": "Dataset values",
+              "description": "Values for the dataset's :name placeholders; a value the developer fixed in PHP cannot be set here",
               "$ref": "#/$defs/bindings"
             },
             "steps": {
+              "title": "Steps",
               "$ref": "#/$defs/steps"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -778,6 +1126,8 @@
           ],
           "properties": {
             "rows": {
+              "title": "Rows",
+              "description": "The rows, written in the spec: a list of objects, column => value",
               "type": "array",
               "minItems": 1,
               "items": {
@@ -785,11 +1135,18 @@
               }
             },
             "steps": {
+              "title": "Steps",
               "$ref": "#/$defs/steps"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -802,6 +1159,8 @@
           ],
           "properties": {
             "join": {
+              "title": "Join",
+              "description": "Rows of two other data stores matched on columns",
               "type": "object",
               "required": [
                 "left",
@@ -810,15 +1169,23 @@
               ],
               "properties": {
                 "left": {
+                  "title": "Left store",
+                  "description": "The first data store",
                   "type": "string"
                 },
                 "right": {
+                  "title": "Right store",
+                  "description": "The second data store",
                   "type": "string"
                 },
                 "on": {
+                  "title": "Match on",
+                  "description": "Left column => right column; rows match when the values are equal",
                   "type": "object"
                 },
                 "type": {
+                  "title": "Join type",
+                  "description": "inner (rows found in both), left (every left row), right (every right row), full (every row of both)",
                   "enum": [
                     "inner",
                     "left",
@@ -839,14 +1206,26 @@
                   }
                 }
               },
+              "patternProperties": {
+                "^x-": {
+                  "description": "Data for editors and other tools; the runtime ignores it"
+                }
+              },
               "additionalProperties": false
             },
             "steps": {
+              "title": "Steps",
               "$ref": "#/$defs/steps"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -864,14 +1243,28 @@
           ],
           "properties": {
             "heading": {
+              "title": "Heading",
+              "description": "Shown as a section heading; {param} is replaced by the param's value",
               "type": "string"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -884,14 +1277,28 @@
           ],
           "properties": {
             "text": {
+              "title": "Text",
+              "description": "A paragraph; {param} is replaced by the param's value",
               "type": "string"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -904,6 +1311,7 @@
           ],
           "properties": {
             "form": {
+              "title": "Input form",
               "type": "array",
               "items": {
                 "type": "string"
@@ -911,14 +1319,28 @@
               "description": "The params of an input form placed here; [] hides the automatic form"
             },
             "submit": {
+              "title": "Button text",
+              "description": "The text of the form's button; \"Apply\" when not given",
               "type": "string"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -931,6 +1353,7 @@
           ],
           "properties": {
             "widget": {
+              "title": "Widget",
               "type": "string",
               "description": "Table, Card, DataTables, PivotTable, or prefix.ClassName (google, koolphp, chartjs, apexcharts, echarts, d3, morris, sparklines, datagrid, pivot, amazing)",
               "x-prefixes": {
@@ -954,22 +1377,27 @@
               }
             },
             "data": {
+              "title": "Data store",
+              "description": "The data store the widget shows",
               "type": "string"
             },
             "note": {
-              "type": "string",
-              "description": "Why this is here, for people reading the spec; shown by the explanation"
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
             },
             "drill": {
+              "title": "Drill-down",
               "type": "object",
               "required": [
                 "set"
               ],
               "properties": {
                 "set": {
+                  "title": "Set params",
                   "type": "object",
                   "additionalProperties": {
                     "type": "string"
@@ -977,14 +1405,32 @@
                   "description": "param => column of the clicked row"
                 },
                 "clear": {
+                  "title": "Clear params",
+                  "description": "Params reset when an item is clicked (a lower drill level, for one)",
                   "type": "array",
                   "items": {
                     "type": "string"
                   }
                 }
               },
+              "patternProperties": {
+                "^x-": {
+                  "description": "Data for editors and other tools; the runtime ignores it"
+                }
+              },
               "additionalProperties": false,
               "description": "Clicking an item sets params from its row (Table, google.* charts)"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "x-example": "`{\"widget\": \"google.PieChart\", \"data\": \"sales\", \"title\": \"...\", \"columns\": {...}, \"options\": {...}}`"
@@ -996,14 +1442,28 @@
           ],
           "properties": {
             "extension": {
+              "title": "Extension",
               "type": "string",
               "description": "A layout section registered in PHP; other keys are its settings"
             },
             "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
               "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "x-example": "`{\"extension\": \"orgChart\", \"data\": \"staff\"}`: a section rendered by PHP the developer registered (see Extensions)"
@@ -1015,6 +1475,8 @@
           ],
           "properties": {
             "breadcrumb": {
+              "title": "Breadcrumb",
+              "description": "The drill params, top level first; each chosen one is a link back up",
               "type": "array",
               "items": {
                 "type": "string"
@@ -1022,13 +1484,28 @@
               "minItems": 1
             },
             "root": {
+              "title": "Top label",
+              "description": "The first link, back to the top level, e.g. \"All years\"",
               "type": "string"
             },
             "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
               "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
@@ -1042,6 +1519,7 @@
           ],
           "properties": {
             "export": {
+              "title": "Download formats",
               "type": "array",
               "items": {
                 "enum": [
@@ -1057,6 +1535,8 @@
               "description": "Download formats: csv (built in), xlsx (KoolReport Pro koolreport/excel)"
             },
             "data": {
+              "title": "Data stores",
+              "description": "The data store, or stores, to download",
               "oneOf": [
                 {
                   "type": "string"
@@ -1071,21 +1551,72 @@
               ]
             },
             "label": {
+              "title": "Link text",
+              "description": "The text of the download links",
               "type": "string"
             },
             "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
               "type": "string"
             },
             "when": {
               "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "span": {
+              "$ref": "#/$defs/span"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
             }
           },
           "additionalProperties": false,
           "x-example": "`{\"export\": [\"csv\", \"xlsx\"], \"data\": \"orders\", \"label\": \"Download\"}`: download links (see Export)"
+        },
+        {
+          "type": "object",
+          "required": [
+            "row"
+          ],
+          "properties": {
+            "row": {
+              "title": "Row",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "description": "Nodes side by side (not rows); each may have a \"span\""
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"row\": [{\"widget\": \"Card\", \"data\": \"totals\", \"value\": \"revenue\", \"span\": 4}, {\"widget\": \"google.ColumnChart\", \"data\": \"sales\"}]}`: nodes side by side, `span` in twelfths (the rest share what is left); stacked on narrow screens"
         }
       ]
     },
     "when": {
+      "title": "Show when",
       "type": "object",
       "description": "Shown only if every condition holds: param => \"set\" | \"unset\" | a value | a list of values",
       "additionalProperties": {
@@ -1104,6 +1635,19 @@
           }
         ]
       }
+    },
+    "id": {
+      "title": "Id",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+      "description": "A name for this node or step, unique in the spec (letters, digits, _ and -; starts with a letter). Editors and assistants address items by it; errors name it; the page marks the node with data-spec-id."
+    },
+    "span": {
+      "title": "Width in row",
+      "description": "In a row: the node's width in twelfths of the row (1-12); nodes without one share what is left",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
     }
   }
 }

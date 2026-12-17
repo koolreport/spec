@@ -44,9 +44,29 @@ $report->run()->render();
 database connections (`"source": "mysql"`) available, and puts assets under `public/`. Source names are checked once the
 report's settings are final, with the same error message.
 
-Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined in PHP), `"today" => "2005-05-31"`
+Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined in PHP; see below), `"today" => "2005-05-31"`
 (pins today for relative dates, e.g. for sample data), `"timezone"`, `"weekStart" => "sunday"` (default monday),
-`"query"` (the URL values the input form keeps; default `$_GET`), `"explain" => true` (see Reading a report).
+`"request"` (the URL values the input form keeps; default `$_GET`; named `"query"` before 1.0, still read), `"explain" => true` (see Reading a report).
+
+**Datasets** are SQL the developer names in PHP, for specs that must not hold SQL (strict mode):
+
+```php
+"datasets" => array("my_orders" => array(
+    "source" => "shop",
+    "query" => "SELECT * FROM orders WHERE tenant = :tenant AND orderDate >= :from",
+    "params" => array(":tenant" => $tenantId),  // fixed: a spec that sets :tenant is an error
+    "defaults" => array(":from" => "2004-01-01"), // a spec may replace these
+    "label" => "Orders",                          // optional, for editors and assistants (Catalog)
+    "description" => "Your orders since 2003",
+    "columns" => array(                           // optional: labels and types; hidden columns
+        "amount" => array("label" => "Order amount", "type" => "number"),
+        "internalCost" => array("hidden" => true),   // removed after the query: no spec can show or use it
+    ),
+)),
+```
+
+A spec binds the dataset's other names in its own `params` (`{"dataset": "my_orders", "params": {":from": "@period.start"}}`).
+Values in `"params"` scope the data (a tenant, a user): no spec can change them.
 
 ## Top level
 
@@ -85,7 +105,7 @@ Each store is exactly one of:
 | step | shape |
 |---|---|
 | `filter` | `[["qty", ">", 0], ["line", "in", ["Ships", "Trains"]]]`; operators `= != > >= < <= contain notContain startWith notStartWith endWith notEndWith between notBetween in notIn` |
-| `group` | `{"by": "country" or ["country", "city"], "sum": ["amount"], "count": ["id"], "avg": [...], "min": [...], "max": [...]}`; aggregated columns keep their names |
+| `group` | `{"by": "country" or ["country", "city"], "sum": ["amount"], "count": ["id"], "avg": [...], "min": [...], "max": [...]}`; only the `by` and aggregated columns remain, aggregated ones keeping their names |
 | `sort` | `{"amount": "desc", "name": "asc"}` |
 | `limit` | `10`, `[10, 20]` for 10 rows after skipping 20, or `"@top"` (an integer param) |
 | `calculate` | `{"margin": "MSRP - buyPrice", "label": "first & ' ' & last"}`: expressions (below) |
@@ -97,8 +117,8 @@ Each store is exactly one of:
 | `valueMap` | `{"status": {"Shipped": "Delivered"}}` |
 | `accumulate` | `{"runningTotal": "sales"}`: running total |
 | `difference` | `{"change": "sales"}`: change from the previous row |
-| `pivot` | `{"rows": ["year"], "columns": ["productLine"], "aggregates": {"sum": ["sales"]}}` (koolreport/pivot) |
-| `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}` (koolreport/cube) |
+| `pivot` | `{"rows": ["year"], "columns": ["productLine"], "aggregates": {"sum": ["sales"]}}`: only for a `PivotTable` (koolreport/pivot); for a Table or chart use `cube` |
+| `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional (koolreport/cube) |
 | `copy` | `{"original": "amount"}`: a new column with the values of another |
 | `rowNumber` | `{"rank": 1}`: the row number, starting at 1 |
 | `textCase` | `{"upper": ["code"], "first-cap": ["name"]}`; cases `upper` `lower` `first-cap` `all-cap` |
@@ -107,6 +127,11 @@ Each store is exactly one of:
 | `numberBucket` | `{"amount": {"step": 1000, "formatString": "{from} - {to}", "prefix": "$"}}`: values into ranges of a fixed step |
 | `aggregate` | `{"share": ["sum", "amount"]}`: a column holding an aggregate over all rows (e.g. to compute a share) |
 | `appendRows` | `{"region": "Total", "amount": 0}` or a list of rows, added at the end |
+| `columnsSort` | `"asc"` or `"desc"`: the columns ordered by name |
+| `jsonSpread` | `["info"]`, or `{"info": ["name", "city"]}` for some keys: adds columns `info.name`, `info.city` |
+| `shuffle` | `true`: the rows in a random order |
+| `transpose` | `true` (columns c0, c1, ...) or `"firstColumn"` (the first column's values name the columns) |
+| `typeAssure` | `true`: text such as "12" becomes 12 in number columns |
 <!-- spec:steps:end -->
 
 Any other process, including processes of your own, can be registered in PHP and used by name (see Extensions).
@@ -196,11 +221,17 @@ only, put `{"form": ["period", "status"], "submit": "Show"}` in the layout; `{"f
 | extension | `{"extension": "orgChart", "data": "staff"}`: a section rendered by PHP the developer registered (see Extensions) |
 | breadcrumb | `{"breadcrumb": ["year", "month"], "root": "All years"}`: the path down a drill, with links back up |
 | export | `{"export": ["csv", "xlsx"], "data": "orders", "label": "Download"}`: download links (see Export) |
+| row | `{"row": [{"widget": "Card", "data": "totals", "value": "revenue", "span": 4}, {"widget": "google.ColumnChart", "data": "sales"}]}`: nodes side by side, `span` in twelfths (the rest share what is left); stacked on narrow screens |
 <!-- spec:nodes:end -->
 
 Any node may carry `"when"`: it is shown only if every condition holds. A condition is `"set"` (the param has a
 value, not All or empty), `"unset"`, a value, or a list of values: `{"year": "set", "month": "unset"}`,
 `{"level": "month"}`, `{"region": ["North", "South"]}`.
+
+A `"row"` puts nodes side by side on a 12-column grid. A node in a row may have a `"span"` (1-12, its width in
+twelfths); the nodes without one share what is left, so `[{"span": 4}, {}, {}]` gives 4, 4 and 4. The spans add up
+to at most 12. On narrow screens the nodes stack. A row may carry `"when"`, `"id"` and `"note"`; its nodes may
+have their own `"when"` on other params. Rows do not nest.
 
 <!-- spec:widgets:start (generated by generate.php from the schema; do not edit) -->
 Widget names: `Table`, `Card`, `DataTables`, `PivotTable`, or `prefix.ClassName` with the prefixes `google`,
@@ -219,6 +250,10 @@ full `koolreport\...` class name also works. Pro widgets need their package inst
   together with `ORDER BY`).
 - `Card`: `{"widget": "Card", "data": "totals", "title": "Revenue", "value": "revenue", "baseValue": "lastYear"}`.
   `value` and `baseValue` name columns of the store; the first row is shown.
+- `PivotTable` shows what a `pivot` step made: its store must end with
+  `{"pivot": {"rows": [...], "columns": [...], "aggregates": {"sum": [...]}}}`. The widget does not pivot by
+  itself; its settings (`rowDimension`, `measures`, `totalName`, ...) only change how that result is shown. A
+  plain cross table with one row per value can also be a `cube` step shown in a `Table`.
 
 ## Drill-down
 
@@ -313,9 +348,26 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
 ## Strict mode
 
 `"strict" => true` in the PHP options, for specs written by end users or generated from their questions:
-only `dataset`, `rows` and `join` stores (no data sources or SQL), and no JavaScript anywhere (no
-`clientEvents`, no `function`/`=>` strings in `options`). Params are allowed: they are the safe way to let
-people vary a report.
+
+- only `dataset`, `rows` and `join` stores (no data sources or SQL); values fixed on a dataset in PHP stay fixed;
+- no JavaScript anywhere (no `clientEvents`, no `function`/`=>` strings in `options`) and no HTML: `<` and `>`
+  are errors in widget settings, options and inline rows. Tables show data as text and `format` results are
+  escaped;
+- only these widget settings: `title`, `columns`, `options`, `showFooter`, `height`, `width`, `colorScheme`;
+  Table `paging`, `showHeader`, `removeDuplicate` (columns), `headers` (rows of header text => `colSpan`/`rowSpan`
+  numbers); DataTables `plugins` (by name: AutoFill, Buttons, ColReorder, FixedColumns, FixedHeader, KeyTable,
+  Responsive, RowGroup, RowReorder, RowsGroup, Scroller, SearchPanes, Select; no file paths), `rowspan` (columns);
+  Card and amazing cards `value`, `baseValue`, `format` (`value` / `indicator`: `prefix`, `suffix`, `decimals`, separators); PivotTable
+  (on a store ending in a `pivot` step) `rowDimension`, `columnDimension`, `measures`, `rowCollapseLevels`, `columnCollapseLevels`, `totalName`,
+  `grandTotalName`, `hideTotalRow`, `hideTotalColumn`, `hideSubtotalRow`, `hideSubtotalColumn`. Column
+  settings: `label`, `type`, `decimals`, `prefix`, `suffix`, `decPoint`, `thousandSep`, `format`, `footer`,
+  `footerText`, `cssStyle`. Anything else (such as `href` or templates) is an error, where outside strict mode a
+  setting the widget does not read is a warning;
+- values some widgets put into code or HTML attributes (`prefix`, `suffix`, separators, `height`, `width`,
+  `cssStyle`, column names, colors) may not contain quotes, backticks, backslashes, line breaks or `url(...)`:
+  `"$"`, `"%"`, `"300px"`, `"color:red"` are fine.
+
+Params are allowed: they are the safe way to let people vary a report.
 
 ## About this report
 
@@ -328,6 +380,31 @@ under the title. Use it to write down the choices made when the request was not 
   "definitions": {"Revenue": "quantity × unit price, cancelled orders excluded"},
   "assumptions": ["Months are by order date, not ship date"]
 }
+```
+
+## Data for editors (`x-` keys)
+
+Keys starting with `x-` are allowed in the spec's own objects (the top level, `about`, params and their choices,
+data stores, `join`, steps and their settings, layout nodes, `drill`, column settings) and ignored by the runtime,
+the validator, the explanation and eject (whose spec block keeps them). An editor or another tool keeps its own data there (a position, a
+folded state, who saved it) and the spec still runs on any 1.x runtime:
+
+```json
+{"widget": "Table", "data": "sales", "x-editor": {"collapsed": true}}
+```
+
+Where a key is data they are not special: store, param and column names, renames, inline rows and `options` (they
+go to the chart library as they are). Tools that rewrite a spec should keep the `x-` keys they do not know.
+
+## Ids
+
+Layout nodes and steps may have an `"id"`: a name unique in the spec (letters, digits, `_` and `-`, starting with
+a letter). Editors and assistants use it to address an item ("change `sales-chart`") however the layout moves.
+Errors and warnings in a node or step with an id carry it (`"id"` next to `"path"`), the explanation names it, and
+the page marks the node with `data-spec-id`:
+
+```json
+{"widget": "google.ColumnChart", "data": "sales", "id": "sales-chart"}
 ```
 
 ## Reading a report
@@ -378,6 +455,43 @@ in the class unless their settings name a `class`, such as a CSV file) and its v
 `app/Http/Controllers/SalesReportController.php` (downloads with `response()->download()` / `response()`), a Blade view
 `resources/views/reports/sales-report.blade.php`, and prints the route to add to `routes/web.php`.
 
+**Import back:** the report class ends with a comment block holding the spec it was made from (`x-` keys included),
+so the report can be opened as a spec again:
+
+```bash
+vendor/bin/koolreport spec import SalesReport.php [SalesReport.view.php] > sales.json
+```
+
+or `\koolreport\spec\Ejector::import($files)` (file name => code; the class alone is enough), which returns
+`"spec"`, `"json"` (the block's text, where `{}` stays `{}`), `"file"` and `"edited"`: the files changed since
+ejection, whose changes are not read back. The PHP is read as text, never run. Hand-written KoolReport PHP has no
+block and is refused. `"embedSpec" => false` (eject option) leaves the block out.
+
+## Catalog for editors and assistants
+
+An editor offers the columns a step can use; an assistant needs to know which datasets exist. `Catalog` answers
+both, with the report's PHP options:
+
+```php
+use koolreport\spec\Catalog;
+
+Catalog::datasets($options);
+// ["datasets" => [["name" => "my_orders", "label" => "Orders", "description" => "...",
+//                  "columns" => [["name" => "amount", "type" => "number", "label" => "Order amount"], ...]]],
+//  "sources" => []]   // data source names, outside strict mode only (never their settings)
+
+Catalog::stores($spec, $options);
+// ["sales" => ["columns" => [...], "rows" => 12, "stages" => [
+//     ["step" => null, "name" => null, "id" => null, "rows" => 40, "columns" => [...], "sample" => [first rows]],
+//     ["step" => 0, "name" => "filter", "id" => "big-orders", "rows" => 12, "columns" => [...], "sample" => [...]],
+// ]]]
+```
+
+A dataset's columns come from its `"columns"` setting, else from running it once with its defaults (pass `false`
+as the second argument of `datasets()` not to run anything). `stores()` runs the spec (with `"params"` from the
+options) and reports each store's source and every step: what an editor shows as "the data after this step".
+Hidden columns are never listed.
+
 ## Inputs for assistants
 
 A person can ask their assistant for "France, last quarter" instead of filling in the form. The assistant needs
@@ -411,6 +525,13 @@ The koolreport/mcp server gives assistants these tools for specs, each named aft
 `koolreport_spec_inputs` (the inputs as JSON Schema), `koolreport_spec_eject` (the spec as KoolReport PHP, also
 for Laravel), and the prompt `koolreport_plan_report`: from a request it asks only what a spec cannot default
 (measure, grain, scope, comparison, audience) and records the answers in `about`.
+
+## PHP API (stable in 1.x)
+
+These keep working through every 1.x release: `SpecReport` (its constructor and options, `run()`, `render()`,
+`describeInputs()`, `getSpec()`, `sendExport()`, `exportFile()`, `load()`), `Validator::check()`, `validate()` and
+`assertValid()`, `Explainer::explain()`, `Ejector::eject()` and `import()`, `Params::schema()`, `Catalog::datasets()` and
+`Catalog::stores()`. Anything marked `@internal` (what the view uses, and the helper classes) may change.
 
 ## Errors
 

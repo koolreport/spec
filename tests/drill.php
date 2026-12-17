@@ -42,7 +42,7 @@ $drillSpec = array(
 );
 check("drill spec: valid", Validator::check($drillSpec) === array("errors" => array(), "warnings" => array()), json_encode(Validator::check($drillSpec)));
 $page = function ($query) use ($drillSpec) {
-    $report = new SpecReport($drillSpec, array("params" => $query, "query" => $query));
+    $report = new SpecReport($drillSpec, array("params" => $query, "request" => $query));
     ob_start();
     $report->run()->render();
     return ob_get_clean();

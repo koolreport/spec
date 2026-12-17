@@ -50,7 +50,7 @@ function hasError($errors, $pathPrefix, $words)
 
 $options = array(
     "dataSources" => array("shop" => array(), "csv" => array()),
-    "datasets" => array("sales_by_line" => array("source" => "shop", "query" => "SELECT 1", "params" => array(":year" => 2004))),
+    "datasets" => array("sales_by_line" => array("source" => "shop", "query" => "SELECT 1", "defaults" => array(":year" => 2004))),
 );
 $valid = array(
     "version" => 0,
@@ -148,6 +148,9 @@ require __DIR__ . "/extend.php";
 // Ejecting a spec to KoolReport PHP, round-trip checked.
 require __DIR__ . "/eject.php";
 
+// Ejector::import: the spec block of an ejected report read back
+require __DIR__ . "/import.php";
+
 // Conditional layout, drill-down and breadcrumbs.
 require __DIR__ . "/drill.php";
 
@@ -159,6 +162,18 @@ require __DIR__ . "/inputs.php";
 
 // Bugs found in the 2026-11-06 review.
 require __DIR__ . "/fixes.php";
+
+// The boundary for specs from untrusted authors: fixed dataset values, strict mode.
+require __DIR__ . "/strict.php";
+
+// The catalog for editors and assistants: datasets, their columns, the columns after each step.
+require __DIR__ . "/catalog.php";
+
+// Data for editors: "x-" keys, ignored by the runtime.
+require __DIR__ . "/editor.php";
+
+// The 1.0 additions for the playground's samples: new steps, cube without row or column, strict widget settings.
+require __DIR__ . "/additions.php";
 
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";

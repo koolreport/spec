@@ -29,6 +29,8 @@ $report->run()->render();
   (`"extensions"`: processes, functions, layout sections) and used by that name; the spec itself never holds code.
 - Eject: `koolreport spec eject report.json SalesReport` writes the same report as ordinary KoolReport PHP (report class
   and view) to keep developing by hand; `--framework=laravel` writes it as a Laravel report, controller and Blade view.
+  `koolreport spec import SalesReport.php` reads the spec back from an ejected report (its class keeps the spec in a
+  comment block), so it can be edited as a spec again.
 - Drill-down through inputs: click a bar or a row to go a level deeper (`"drill"`, `"when"`, a breadcrumb back up);
   every level is a URL.
 - Export: `{"export": ["csv", "xlsx"], "data": "orders"}` adds download links (CSV free, Excel with KoolReport Pro).
