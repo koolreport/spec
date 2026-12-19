@@ -92,6 +92,9 @@ $cases = array(
     array("unknown step", mutate($valid, "data.sales.steps", array(array("cast" => array()))), "data.sales.steps[0].cast", "unknown step"),
     array("group without aggregate", mutate($valid, "data.sales.steps", array(array("group" => array("by" => "line")))), "data.sales.steps[0].group", "aggregate"),
     array("bad filter operator", mutate($valid, "data.sales.steps", array(array("filter" => array(array("a", "~", 1))))), "data.sales.steps[0].filter[0]", "operators"),
+    array("between with the ends as one list", mutate($valid, "data.sales.steps", array(array("filter" => array(array("d", "between", array("2004-01-01", "2004-12-31")))))), "data.sales.steps[0].filter[0]", "two ends"),
+    array("between with one end", mutate($valid, "data.sales.steps", array(array("filter" => array(array("amount", "notBetween", 10))))), "data.sales.steps[0].filter[0]", "two ends"),
+    array("between with a param that is not a range", mutate($valid, "data.sales.steps", array(array("filter" => array(array("amount", "between", "@year"))))), "data.sales.steps[0].filter[0]", "two ends"),
     array("numberRange with operators", mutate($valid, "data.sales.steps", array(array("numberRange" => array("amount" => array("low" => array("<", 50)))))), "data.sales.steps[0].numberRange.amount.low", "[from, to]"),
     array("bad expression", mutate($valid, "data.sales.steps", array(array("calculate" => array("x" => "price *")))), "data.sales.steps[0].calculate.x", "unexpected end"),
     array("expression calling PHP", mutate($valid, "data.sales.steps", array(array("calculate" => array("x" => "system('id')")))), "data.sales.steps[0].calculate.x", "unknown function"),
@@ -177,6 +180,9 @@ require __DIR__ . "/additions.php";
 
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";
+
+// Converting a report written in PHP into a spec (needs nikic/php-parser).
+require __DIR__ . "/convert.php";
 
 // Test scripts never run on a web request; Packagist downloads leave tests/ out.
 require __DIR__ . "/web.php";

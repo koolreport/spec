@@ -989,6 +989,7 @@ class Validator
                     $this->error("{$path}[$i]", "must be [column, operator, value]; operators: " . implode(" ", Registry::$filterOperators));
                     continue;
                 }
+                $range = false;
                 foreach (array(2, 3) as $at) {
                     if (isset($cond[$at]) && is_string($cond[$at]) && strpos($cond[$at], "@") === 0) {
                         $param = $this->checkReference("{$path}[$i][$at]", $cond[$at], "filter");
@@ -998,7 +999,14 @@ class Validator
                         ) {
                             $this->error("{$path}[$i]", "a dateRange param filters as [column, \"between\", \"@$ref[0]\"] (both ends included)");
                         }
+                        if ($at === 2 && ($param === null || (isset($param["type"]) && $param["type"] === "dateRange"))) {
+                            $range = true;   // a range input (or a reference already reported)
+                        }
                     }
+                }
+                // between takes two ends; with one value (such as [from, to] as one list) it kept no rows, silently
+                if (in_array($cond[1], array("between", "notBetween"), true) && count($cond) !== 4 && !(count($cond) === 3 && $range)) {
+                    $this->error("{$path}[$i]", "$cond[1] takes two ends: [column, \"$cond[1]\", from, to] (both ends left out), or a dateRange input: [column, \"$cond[1]\", \"@period\"]");
                 }
             }
             break;
@@ -1379,12 +1387,8 @@ class Validator
      */
     protected function checkStrictSettings($path, $node, $class)
     {
-        $allowed = array();
-        foreach (Registry::STRICT_SETTINGS as $prefix => $settings) {
-            if ($prefix === "*" || $class === $prefix || substr($prefix, -1) === "\\" && strpos($class, $prefix) === 0) {
-                $allowed += $settings;
-            }
-        }
+        $allowed = Registry::strictSettings($class);
+        $allowed = $allowed["settings"];
         foreach ($node as $key => $value) {
             if (in_array($key, Vocabulary::WIDGET_NODE_KEYS, true)) {
                 continue;
@@ -1394,14 +1398,14 @@ class Validator
                 continue;
             }
             if ($allowed[$key] === "columns") {
-                $this->checkStrictColumns("$path.$key", $value);
+                $this->checkStrictColumns("$path.$key", $value, $class);
             } else {
                 $this->checkStrictValue("$path.$key", $value, $allowed[$key]);
             }
         }
     }
 
-    protected function checkStrictColumns($path, $columns)
+    protected function checkStrictColumns($path, $columns, $class = null)
     {
         if (!is_array($columns)) {
             $this->error($path, "must be a list of column names or an object of column => settings");
@@ -1418,7 +1422,8 @@ class Validator
                 $this->error("$path.$name", "must be an object of settings");
                 continue;
             }
-            $allowed = Registry::STRICT_COLUMN_SETTINGS;
+            $allowed = Registry::strictSettings($class);
+            $allowed = $allowed["columns"];
             foreach ($settings as $key => $value) {
                 if (!isset($allowed[$key])) {
                     $this->error("$path.$name.$key", "not allowed in strict mode; column settings: " . implode(", ", array_keys($allowed)));
@@ -1431,6 +1436,27 @@ class Validator
 
     protected function checkStrictValue($path, $value, $kind, $what = "the value")
     {
+        if ($kind === "series" || $kind === "series:options") {
+            // A list of column lists, x then y (then size); "series:options" lets each end with an options object
+            if (!$this->isList($value) || !$value) {
+                $this->error($path, "in strict mode this takes a list of column lists, such as [[\"x\", \"y\"]]");
+                return;
+            }
+            foreach ($value as $i => $item) {
+                $columns = $this->isList($item) ? $item : null;
+                if ($columns && $kind === "series:options" && is_array(end($columns)) && $this->isObject(end($columns))) {
+                    $this->checkStrictValue("{$path}[$i][" . (count($columns) - 1) . "]", array_pop($columns), "options");
+                }
+                if (!$columns || count($columns) < 2) {
+                    $this->error("{$path}[$i]", "in strict mode this takes a list of at least two column names" . ($kind === "series:options" ? ", then optionally an object of options" : ""));
+                    continue;
+                }
+                foreach ($columns as $j => $column) {
+                    $this->checkStrictValue("{$path}[$i][$j]", $column, "code", "a column name");
+                }
+            }
+            return;
+        }
         if (strpos($kind, "list:") === 0) {
             if (!$this->isList($value)) {
                 $this->error($path, "must be a list");
@@ -1566,7 +1592,10 @@ class Validator
             foreach ($value as $k => $v) {
                 $this->checkNoScript("$path.$k", $v);
             }
-        } elseif (is_string($value) && preg_match('/^\s*(function\b|js:|javascript:|\(?[\w\s,]*\)?\s*=>)/i', $value)) {
+        } elseif (is_string($value) && preg_match('/^\s*(function\b|js:|javascript:|\(?[\w\s,]*\)?\s*=>)/i', $value)
+            // The bare word is a value, not code: Google's curveType "function" (smooth lines). KoolReport writes
+            // it as a string, here and in the browser
+            && strtolower(trim($value)) !== "function") {
             $this->error($path, "JavaScript is not allowed in strict mode");
         }
     }

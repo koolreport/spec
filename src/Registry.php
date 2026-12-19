@@ -37,6 +37,11 @@ class Registry
             'measures' => 'list:code', 'rowCollapseLevels' => 'list:int', 'columnCollapseLevels' => 'list:int',
             'totalName' => 'text', 'grandTotalName' => 'text', 'hideTotalRow' => 'bool', 'hideTotalColumn' => 'bool',
             'hideSubtotalRow' => 'bool', 'hideSubtotalColumn' => 'bool'),
+        // Charts that take their points as column lists, x column, y column (and size): [["height", "weight", "smokers"]];
+        // Chart.js lets each list end with the dataset's options
+        'koolreport\\chartjs\\BubbleChart' => array('series' => 'series:options', 'scale' => 'number'),
+        'koolreport\\chartjs\\ScatterChart' => array('series' => 'series:options'),
+        'koolreport\\d3\\ScatterChart' => array('series' => 'series'),
     );
     /**
      * Strict mode: the DataTables plugins a spec may load by name (DataTables also takes .js and .css file paths)
@@ -50,6 +55,47 @@ class Registry
     const STRICT_COLUMN_SETTINGS = array('label' => 'text', 'type' => 'code', 'decimals' => 'int',
         'prefix' => 'code', 'suffix' => 'code', 'decPoint' => 'code', 'thousandSep' => 'code', 'format' => 'expression',
         'footer' => 'code', 'footerText' => 'text', 'cssStyle' => 'style');
+
+    /**
+     * Strict mode: column settings some widgets add (prefix => settings), as STRICT_SETTINGS: ApexCharts makes one
+     * series of several columns, {"range": {"combination": ["low", "high"]}}
+     */
+    const STRICT_COLUMN_SETTINGS_FOR = array(
+        'koolreport\\apexcharts\\' => array('combination' => 'list:code'),
+    );
+
+    /**
+     * Strict mode: the settings and column settings a widget class may take, with the kind of value each takes
+     * (from STRICT_SETTINGS, STRICT_COLUMN_SETTINGS and STRICT_COLUMN_SETTINGS_FOR)
+     *
+     * @param string $class A widget class
+     *
+     * @return array array("settings" => name => kind, "columns" => name => kind)
+     */
+    public static function strictSettings($class)
+    {
+        $settings = array();
+        foreach (static::STRICT_SETTINGS as $prefix => $more) {
+            if (static::classMatches($class, $prefix)) {
+                $settings += $more;
+            }
+        }
+        $columns = static::STRICT_COLUMN_SETTINGS;
+        foreach (static::STRICT_COLUMN_SETTINGS_FOR as $prefix => $more) {
+            if (static::classMatches($class, $prefix)) {
+                $columns += $more;
+            }
+        }
+        return array("settings" => $settings, "columns" => $columns);
+    }
+
+    /**
+     * Whether $class is $prefix, or in the namespace $prefix names (ending in a backslash); "*" is every class
+     */
+    public static function classMatches($class, $prefix)
+    {
+        return $prefix === "*" || $class === $prefix || substr($prefix, -1) === "\\" && strpos((string) $class, $prefix) === 0;
+    }
 
     /**
      * Widget name prefixes: "google.PieChart" => koolreport\widgets\google\PieChart

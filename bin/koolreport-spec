@@ -7,6 +7,7 @@
  *   koolreport-spec explain report.json [--html]
  *   koolreport-spec eject report.json ClassName [dir] [--framework=laravel]
  *   koolreport-spec import ReportName.php [ReportName.view.php] > report.json
+ *   koolreport-spec convert ReportName.php [ReportName.view.php] > report.json
  */
 // The project's autoloader: installed with Composer, this file is vendor/koolreport/spec/bin/koolreport-spec.
 // KOOLREPORT_AUTOLOAD=/path/to/vendor/autoload.php for any other layout.
@@ -65,6 +66,29 @@ try {
         echo ($route === null ? "Fill in the data source credentials in {$positional[1]}.php. " : "Data sources are the app's connections (config/database.php). ")
             . "Extensions registered in PHP are not known on the\n"
             . "command line: eject from PHP with the same options (\\koolreport\\spec\\Ejector::eject) to copy them.\n";
+        exit(0);
+    }
+    if ($command === "convert") {
+        $files = array();
+        foreach ($positional as $path) {
+            if (!is_file($path)) {
+                fwrite(STDERR, "$path: no such file\n");
+                exit(1);
+            }
+            $files[basename($path)] = file_get_contents($path);   // parsed, never run
+        }
+        $r = \koolreport\spec\Converter::convert($files);
+        foreach ($r["skipped"] as $s) {
+            if ($s["kind"] === "source") {
+                continue;   // data source settings: the spec names the sources
+            }
+            fwrite(STDERR, ($s["kind"] === "content" ? "not converted: " : "PHP behind it: ") . $s["file"] . ($s["line"] ? ":" . $s["line"] : "") . ": " . $s["reason"] . "\n");
+        }
+        $sources = array_keys($r["sources"]);
+        if ($sources) {
+            fwrite(STDERR, "data sources to define in PHP (settings are not copied): " . implode(", ", $sources) . "\n");
+        }
+        echo json_encode($r["spec"], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), "\n";
         exit(0);
     }
     if ($command === "import") {

@@ -163,6 +163,15 @@ $strictOnly = array(
     "a quote in a Card format prefix" => array(array("widget" => "Card", "value" => "amount", "format" => array("value" => array("prefix" => "'"))), "layout[0].format.value.prefix", "quotes"),
     "a quote in a cssStyle cell" => array(array("widget" => "Table", "columns" => array("name" => array("cssStyle" => array("td" => "x' y")))), "layout[0].columns.name.cssStyle.td", "quotes"),
     "a quote in height" => array(array("widget" => "morris.Bar", "height" => "300px\" x=\""), "layout[0].height", "quotes"),
+    "combination on a widget outside ApexCharts" => array(array("widget" => "google.ColumnChart", "columns" => array("name" => array(), "r" => array("combination" => array("amount", "amount")))), "layout[0].columns.r.combination", "not allowed in strict mode"),
+    "a quote in a combination column" => array(array("widget" => "apexcharts.RangeAreaChart", "columns" => array("name" => array(), "r" => array("combination" => array("amount", "x'y")))), "layout[0].columns.r.combination[1]", "quotes"),
+    "a quote in a column name" . " under combination" => array(array("widget" => "apexcharts.RangeAreaChart", "columns" => array("name" => array(), "r\"" => array("combination" => array("amount")))), "layout[0].columns.r\"", "quotes"),
+    "series on a widget that does not take it" => array(array("widget" => "google.ScatterChart", "series" => array(array("amount", "amount"))), "layout[0].series", "not allowed in strict mode"),
+    "series as one flat list" => array(array("widget" => "d3.ScatterChart", "series" => array("amount", "amount")), "layout[0].series[0]", "at least two column names"),
+    "a series of one column" => array(array("widget" => "chartjs.ScatterChart", "series" => array(array("amount"))), "layout[0].series[0]", "at least two column names"),
+    "series options on d3" => array(array("widget" => "d3.ScatterChart", "series" => array(array("amount", "amount", array("label" => "x")))), "layout[0].series[0][2]", "a string or a number"),
+    "a quote in a series column" => array(array("widget" => "chartjs.BubbleChart", "series" => array(array("amount", "am'ount", "amount"))), "layout[0].series[0][1]", "quotes"),
+    "JavaScript in series options" => array(array("widget" => "chartjs.ScatterChart", "series" => array(array("amount", "amount", array("label" => "function(){x()}")))), "layout[0].series.0.2.label", "JavaScript"),
 );
 foreach ($strictOnly as $what => $case) {
     $errors = errorsFor($allow($case[0]), array("strict" => true));
@@ -180,6 +189,12 @@ $fine = array(
     "an amazing card with format" => array("widget" => "amazing.SimpleCard", "value" => "amount", "format" => array("value" => array("prefix" => "$"))),
     "a Table with cssStyle per cell type and numeric column names" => array("widget" => "Table",
         "columns" => array("name" => array("cssStyle" => array("td" => "color:red;font-weight:bold")), "2004" => array("label" => "2004"))),
+    "ApexCharts columns combining two columns into one series" => array("widget" => "apexcharts.RangeAreaChart", "columns" => array("name" => array("label" => "Name"), "Range" => array("label" => "Low to high", "combination" => array("amount", "amount")))),
+    "ApexCharts combination of columns with spaces (from a cube)" => array("widget" => "apexcharts.RangeBarChart", "columns" => array("name" => array(), "Span" => array("combination" => array("Classic Cars", "Vintage Cars")))),
+    "Chart.js bubbles from series, with dataset options, and scale" => array("widget" => "chartjs.BubbleChart", "scale" => 0.5, "series" => array(array("amount", "amount", "amount", array("label" => "Sales")))),
+    "Chart.js scatter from series" => array("widget" => "chartjs.ScatterChart", "series" => array(array("amount", "amount"), array("amount", "amount", array("label" => "Second")))),
+    "D3 scatter from series" => array("widget" => "d3.ScatterChart", "series" => array(array("amount", "amount"))),
+    "Google curveType function (smooth lines)" => array("widget" => "google.LineChart", "columns" => array("name", "amount"), "options" => array("curveType" => "function")),
     "a PivotTable with its settings" => array("widget" => "pivot.PivotTable", "data" => "p", "rowDimension" => "row", "measures" => array("amount - sum"), "totalName" => "All", "rowCollapseLevels" => array(0)),
 );
 foreach ($fine as $what => $node) {
@@ -190,3 +205,19 @@ foreach ($fine as $what => $node) {
     }
     check("strict: $what pass", $msgs === array(), json_encode($msgs));
 }
+
+// --- Registry::strictSettings and WidgetOptions::descriptions (for editors) ---
+$dt = \koolreport\spec\Registry::strictSettings("koolreport\\datagrid\\DataTables");
+check("strictSettings: DataTables takes the shared settings and its own, with kinds",
+    $dt["settings"]["showFooter"] === "bool" && $dt["settings"]["plugins"] === "list:plugin" && $dt["settings"]["rowspan"] === "list:column"
+    && !isset($dt["settings"]["paging"]) && $dt["columns"]["footer"] === "code" && !isset($dt["columns"]["combination"]), json_encode($dt));
+$apex = \koolreport\spec\Registry::strictSettings("koolreport\\apexcharts\\RangeAreaChart");
+$google = \koolreport\spec\Registry::strictSettings("koolreport\\widgets\\google\\ColumnChart");
+check("strictSettings: combination only on ApexCharts", $apex["columns"]["combination"] === "list:code" && !isset($google["columns"]["combination"]), json_encode(array($apex["columns"], $google["columns"])));
+$bubble = \koolreport\spec\Registry::strictSettings("koolreport\\chartjs\\BubbleChart");
+check("strictSettings: Chart.js bubbles take series with options, and scale", $bubble["settings"]["series"] === "series:options" && $bubble["settings"]["scale"] === "number", json_encode($bubble["settings"]));
+if (class_exists("koolreport\\datagrid\\DataTables")) {
+    $d = \koolreport\spec\WidgetOptions::descriptions("koolreport\\datagrid\\DataTables");
+    check("descriptions: DataTables options have their text, parents included", isset($d["ajaxUrl"]) && strpos($d["ajaxUrl"], "AJAX") !== false && count($d) > 10, json_encode(array_slice($d, 0, 3)));
+}
+check("descriptions: an unknown class has none", \koolreport\spec\WidgetOptions::descriptions("koolreport\\NoSuchWidget") === array());

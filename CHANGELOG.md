@@ -1,5 +1,24 @@
 # Change Log
 
+## Version 1.0.0
+1. Datasets: values set in PHP (`params`) are fixed; a spec may replace only the new `defaults`. A spec that binds a fixed value is an error
+2. Strict mode: no HTML in widget settings, options and inline rows; Tables show data as text; only a list of widget and column settings, with values of the kind each takes
+3. Keys starting with `x-` hold data for editors and other tools; the runtime, the validator, the explanation and eject ignore them
+4. Optional `"id"` on layout nodes and steps, unique in the spec: errors and warnings carry it, the explanation names it, the page marks the node with `data-spec-id`
+5. `{"row": [nodes]}` puts nodes side by side on a 12-column grid, each with an optional `"span"`; stacked on narrow screens
+6. The JSON Schema gives every property a title and a description, for editor forms and AI assistants
+7. `Catalog`: the datasets a spec may read with their columns, and the columns, rows and first rows after each step of a store. Datasets take `label`, `description` and `columns` (labels, types, hidden columns removed after the query)
+8. The PHP option `"query"` (the URL values the form keeps) is now `"request"`; `"query"` is still read. The stable PHP API is listed in docs/SPEC.md; the rest is marked `@internal`
+9. `group` keeps only its `by` and aggregated columns (before 1.0 the other columns stayed, holding each group's first value)
+10. New steps `shuffle`, `transpose` (`true`, or `"firstColumn"` to name the columns from the first column), `typeAssure`, `columnsSort` (`"asc"`/`"desc"`) and `jsonSpread`; `cube` takes `row` and `column` each optionally, and needs an aggregate
+11. Strict mode allows Table `removeDuplicate` and `headers`, DataTables `plugins` (by name) and `rowspan`, the ApexCharts column setting `combination` (one series of several columns), and `series` on Chart.js `BubbleChart` and `ScatterChart` (with Chart.js `scale`) and D3 `ScatterChart`. The bare word `"function"` (Google's `curveType` for smooth lines) is not taken for JavaScript
+12. A step given as an empty object (`"group": {}`) is reported as "is empty: it needs ...", and the schema requires at least one key in object steps
+13. A `PivotTable` on a store that does not end with a `pivot` step is an error (before, the page failed in PHP), and so is any other widget on a store with a `pivot` step (its result is an index only a PivotTable reads); the guide says so and points to `cube` for one column per value
+14. Eject writes the spec into a comment block at the end of the report class, and `Ejector::import()` / `koolreport spec import` read it back (saying which files were changed since); `"embedSpec" => false` leaves it out. `SpecReport::read()` (the spec as written, `x-` keys included) is public
+15. A `between` or `notBetween` filter needs two ends (`["amount", "between", 100, 500]`) or a dateRange input (`["orderDate", "between", "@period"]`); before, other forms (such as both ends in one list) were accepted and kept no rows
+16. `Converter::convert()` and `koolreport spec convert <ReportName.php> [ReportName.view.php]`: a report written in PHP becomes a spec (data sources by name, queries, processes, params and inputs, widgets, layout), parsed and never run; what has no spec form is listed with its file, line, code and kind. Needs nikic/php-parser 5 and PHP 7.4+ (suggested, not required: running specs still needs PHP 7.0)
+17. The MCP tool `koolreport_spec_convert` (with koolreport/mcp) returns the converted spec and the not-converted list; data source settings are never returned
+
 ## Version 0.1.0
 1. First release: describe a report in JSON (data, pipeline, widgets, layout), validated before it runs; expressions without `eval()`; strict mode for specs from untrusted authors
 2. Inputs: date ranges with relative dates, choices from data, dependent lists, an input form; values in the URL

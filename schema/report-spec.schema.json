@@ -406,7 +406,7 @@
               ]
             },
             "description": "Conditions [column, operator, value]; the value may be \"@param\" (the condition is dropped when the param is All or empty); [column, \"between\", \"@range\"] for a dateRange",
-            "x-doc": "`[[\"qty\", \">\", 0], [\"line\", \"in\", [\"Ships\", \"Trains\"]]]`; operators `{list:operators}`",
+            "x-doc": "`[[\"qty\", \">\", 0], [\"line\", \"in\", [\"Ships\", \"Trains\"]]]`; operators `{list:operators}`; `between` takes two ends, `[\"amount\", \"between\", 100, 500]` (ends left out), or a dateRange input, `[\"orderDate\", \"between\", \"@period\"]` (ends included)",
             "x-process": "koolreport\\processes\\Filter"
           },
           "group": {

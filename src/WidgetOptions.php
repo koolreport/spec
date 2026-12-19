@@ -70,6 +70,43 @@ class WidgetOptions
     }
 
     /**
+     * What each option of a class does, with its parents and traits (the class's own text first)
+     *
+     * @param string $class A widget class
+     *
+     * @return array option name => description (options without one are left out)
+     */
+    public static function descriptions($class)
+    {
+        if (!class_exists($class)) {
+            return array();
+        }
+        $out = array();
+        $queue = array(new \ReflectionClass($class));
+        $seen = array();
+        while ($queue) {
+            $r = array_shift($queue);
+            if (isset($seen[$r->getName()])) {
+                continue;
+            }
+            $seen[$r->getName()] = true;
+            $entry = static::entry($r);
+            foreach ($entry !== null ? (array) $entry["options"] : array() as $name => $o) {
+                if (!isset($out[$name]) && isset($o["description"]) && is_string($o["description"]) && $o["description"] !== "") {
+                    $out[$name] = $o["description"];
+                }
+            }
+            if ($r->getParentClass()) {
+                $queue[] = $r->getParentClass();
+            }
+            foreach ($r->getTraits() as $trait) {
+                $queue[] = $trait;
+            }
+        }
+        return $out;
+    }
+
+    /**
      * A class's own entry in its package's koolreport-options.json
      */
     protected static function entry(\ReflectionClass $r)

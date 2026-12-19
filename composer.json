@@ -1,6 +1,7 @@
 {
     "name": "koolreport/spec",
     "description": "Declarative KoolReport reports: describe data, pipeline and widgets in JSON; validated before running, no PHP code in the report",
+    "version": "1.0.0",
     "keywords": ["koolreport", "report", "declarative", "json", "spec", "ai", "php reporting"],
     "homepage": "https://www.koolreport.com",
     "type": "library",
@@ -12,6 +13,7 @@
     },
     "suggest": {
         "symfony/yaml": "To write specs in YAML as well as JSON",
+        "nikic/php-parser": "^5.4: to convert reports written in PHP into specs (Converter, koolreport spec convert; PHP 7.4+)",
         "koolreport/pro": "For the Pro widgets (chartjs, apexcharts, echarts, datagrid, pivot, ...)"
     },
     "bin": ["bin/koolreport-spec"],
