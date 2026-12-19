@@ -35,6 +35,7 @@ class Expression
         "concat" => array(1, 99), "upper" => array(1, 1), "lower" => array(1, 1), "trim" => array(1, 1),
         "length" => array(1, 1), "substr" => array(2, 3), "year" => array(1, 1), "month" => array(1, 1),
         "day" => array(1, 1), "date" => array(2, 2), "number" => array(1, 2), "param" => array(1, 1),
+        "daysBetween" => array(2, 2), "today" => array(0, 0),
     );
 
     protected $tokens;
@@ -174,6 +175,9 @@ class Expression
     public static function bindParams($ast, $params)
     {
         return static::map($ast, function ($node) use ($params) {
+            if ($node[0] === "call" && $node[1] === "today") {
+                return array("lit", $params->today()->format("Y-m-d"));   // the report's today (option "today")
+            }
             return $node[0] === "param" ? array("lit", $params->get($node[1])) : null;
         });
     }
@@ -409,6 +413,11 @@ class Expression
         case "name":
             if ($this->accept("(")) {
                 $name = strtolower($t[1]);
+                foreach (array_keys(static::$functions) as $known) {   // names are not case-sensitive: daysBetween
+                    if (strtolower($known) === $name) {
+                        $name = $known;
+                    }
+                }
                 if (!isset(static::$functions[$name]) && in_array($name, $this->extensions, true)) {
                     $args = array();
                     if (!$this->accept(")")) {
@@ -534,6 +543,70 @@ class Expression
         return is_numeric($v) ? $v + 0 : 0;
     }
 
+    /**
+     * What an expression gives, read from its parsed form: "string" (text literals, "&", the text functions,
+     * if or coalesce with a text branch), "number", or null when it depends on a column or a registered function
+     *
+     * @param array $ast A parsed expression, params bound (bindParams) or not
+     *
+     * @return string|null
+     */
+    public static function resultType($ast)
+    {
+        switch ($ast[0]) {
+        case "lit":
+            if (is_string($ast[1])) {
+                return is_numeric($ast[1]) ? "number" : "string";
+            }
+            return is_int($ast[1]) || is_float($ast[1]) || is_bool($ast[1]) ? "number" : null;
+        case "bin":
+            return $ast[1] === "&" ? "string" : "number";
+        case "neg":
+        case "not":
+        case "and":
+        case "or":
+        case "cmp":
+            return "number";
+        case "if":
+            return static::eitherType(array($ast[2], $ast[3]));
+        case "call":
+            if (in_array($ast[1], array("concat", "upper", "lower", "trim", "substr", "date", "number", "today"), true)) {
+                return "string";
+            }
+            if ($ast[1] === "if") {
+                return static::eitherType(array($ast[2][1], $ast[2][2]));
+            }
+            if ($ast[1] === "coalesce") {
+                return static::eitherType($ast[2]);
+            }
+            return $ast[1] === "param" ? null : "number";
+        }
+        return null;   // a column, a registered function
+    }
+
+    protected static function eitherType($branches)
+    {
+        $types = array_map(array(get_called_class(), "resultType"), $branches);
+        if (in_array("string", $types, true)) {
+            return "string";
+        }
+        return in_array("number", $types, true) ? "number" : null;
+    }
+
+    /**
+     * Whole days from one date to another (negative when "to" is earlier); null when either is not a date.
+     * Times of day are ignored.
+     */
+    public static function daysBetween($from, $to)
+    {
+        $a = $from === null || $from === "" ? false : strtotime((string)$from);
+        $b = $to === null || $to === "" ? false : strtotime((string)$to);
+        if ($a === false || $b === false) {
+            return null;
+        }
+        return (int)round((strtotime(date("Y-m-d", $b) . " UTC") - strtotime(date("Y-m-d", $a) . " UTC")) / 86400);
+    }
+
     protected static function call($name, $a)
     {
         switch ($name) {
@@ -566,6 +639,8 @@ class Expression
             $t = $a[0] === null ? false : strtotime((string)$a[0]);
             return $t === false ? null : date((string)$a[1], $t);
         case "number": return $a[0] === null ? null : number_format(static::num($a[0]), isset($a[1]) ? (int)$a[1] : 0);
+        case "today": return date("Y-m-d");   // without a report; compile() with params gives the report's today
+        case "daysBetween": return static::daysBetween($a[0], $a[1]);
         }
         return null;
     }

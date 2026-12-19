@@ -657,8 +657,13 @@ class Ejector
             return "\n            ->pipe(new $class($value))$note";
         case "calculate":
             $lines = array();
+            $functions = isset($this->options["extensions"]["functions"]) ? array_keys($this->options["extensions"]["functions"]) : array();
             foreach ($p as $column => $expression) {
-                $lines[] = "                " . $this->export($column) . " => " . $this->closureFor($expression, "row") . ", // $expression";
+                $code = $this->closureFor($expression, "row");
+                if (Expression::resultType(Expression::bindParams(Expression::parse($expression, $functions), $this->params)) === "string") {
+                    $code = "array(\"exp\" => $code, \"type\" => \"string\")";
+                }
+                $lines[] = "                " . $this->export($column) . " => $code, // $expression";
             }
             return "\n            ->pipe(new $class(array(\n" . implode("\n", $lines) . "\n            )))$note";
         }
@@ -759,6 +764,11 @@ class Ejector
                 return "date({$args[1]}, strtotime({$args[0]}))";
             case "number":
                 return "number_format({$args[0]}" . (isset($args[1]) ? ", {$args[1]}" : "") . ")";
+            case "today":
+                return isset($this->options["today"]) ? $this->export($this->params->today()->format("Y-m-d")) : "date(\"Y-m-d\")";
+            case "daysBetween":
+                return "(function (\$a, \$b) { \$a = (string)\$a === \"\" ? false : strtotime((string)\$a); \$b = (string)\$b === \"\" ? false : strtotime((string)\$b);"
+                    . " return \$a === false || \$b === false ? null : (int)round((strtotime(date(\"Y-m-d\", \$b) . \" UTC\") - strtotime(date(\"Y-m-d\", \$a) . \" UTC\")) / 86400); })({$args[0]}, {$args[1]})";
             }
             return $ast[1] . "(" . implode(", ", $args) . ")";
         }
@@ -969,6 +979,8 @@ class Ejector
         foreach ($settings as $key => $value) {
             if ($isCard && in_array($key, array("value", "baseValue"), true) && isset($node["data"]) && is_string($value) && !is_numeric($value)) {
                 $lines[] = "    " . $this->export($key) . " => \$this->dataStore(" . $this->export($node["data"]) . ")->get(0, " . $this->export($value) . "),";
+            } elseif ($key === "title" && is_string($value) && preg_match('/\{[A-Za-z_][A-Za-z0-9_]*\}/', $value)) {
+                $lines[] = "    \"title\" => " . $this->textCode($value, Registry::titleIsHtml(Registry::widgetClass($node["widget"]))) . ",";
             } elseif ($key === "columns" && is_array($value)) {
                 $cols = array();
                 foreach ($value as $col => $colSettings) {
@@ -1081,7 +1093,7 @@ class Ejector
     /**
      * A title or text with {param} as a PHP string expression of the param's value
      */
-    protected function textCode($text)
+    protected function textCode($text, $html = false)
     {
         $parts = preg_split('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
         $code = array();
@@ -1091,7 +1103,8 @@ class Ejector
                     $code[] = $this->export($part);
                 }
             } elseif (isset($this->defs[$part])) {
-                $code[] = $this->displayCode($part, $this->defs[$part]);
+                $display = $this->displayCode($part, $this->defs[$part]);
+                $code[] = $html ? "htmlspecialchars(" . (strpos($display, "(string)") === 0 ? "" : "(string)") . "$display, ENT_QUOTES, \"UTF-8\")" : $display;
             } else {
                 $code[] = $this->export("{" . $part . "}");
             }

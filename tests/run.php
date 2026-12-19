@@ -178,6 +178,9 @@ require __DIR__ . "/editor.php";
 // The 1.0 additions for the playground's samples: new steps, cube without row or column, strict widget settings.
 require __DIR__ . "/additions.php";
 
+// What the business dashboards needed: titles with {param}, daysBetween/today, text columns, headerMap.
+require __DIR__ . "/gaps.php";
+
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";
 

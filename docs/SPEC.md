@@ -74,7 +74,7 @@ Values in `"params"` scope the data (a tenant, a user): no spec can change them.
 | key | required | what |
 |---|---|---|
 | `version` | no | `1`; `0` (or no `version`) is read the same |
-| `title` | no | shown as the page heading; `{param}` is replaced by the param's value |
+| `title` | no | shown as the page heading; `{param}` is replaced by the param's value (in a widget's `title` too) |
 | `about` | no | `{"purpose": ..., "request": ..., "definitions": {"term": "meaning"}, "assumptions": [...]}`, shown folded under the title |
 | `params` | no | the report's inputs (below) |
 | `data` | yes | data store name => definition (below) |
@@ -305,7 +305,11 @@ Used by `calculate` and column `format`. Columns by name (`price`), or any name 
 - `param('name')` reads a report param (`param('period.start')` for a range).
 - Functions: `round(x, decimals)` `floor` `ceil` `abs` `min(...)` `max(...)` `if(cond, a, b)` `coalesce(a, b, ...)`
   `concat(...)` `upper` `lower` `trim` `length` `substr(s, start, length)` `year(date)` `month(date)` `day(date)`
-  `date(date, "d/m/Y")` `number(x, decimals)` (thousands separators)
+  `date(date, "d/m/Y")` `number(x, decimals)` (thousands separators) `daysBetween(from, to)` (whole days, negative when
+  `to` is earlier, null when either is not a date) `today()` (the report's today: the option `"today"`, else the date)
+- A `calculate` column is text when its expression gives text (a text literal, `&`, `concat`, `upper`, `lower`, `trim`,
+  `substr`, `date`, `number`, `today`, or `if` / `coalesce` with a text branch), else a number; a `meta` step can
+  still set its type.
 - Division by zero and arithmetic on null give null. Nothing else can be called, except functions the developer
   registered in PHP (see Extensions).
 
@@ -359,7 +363,7 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
   Responsive, RowGroup, RowReorder, RowsGroup, Scroller, SearchPanes, Select; no file paths), `rowspan` (columns);
   Card and amazing cards `value`, `baseValue`, `format` (`value` / `indicator`: `prefix`, `suffix`, `decimals`, separators); PivotTable
   (on a store ending in a `pivot` step) `rowDimension`, `columnDimension`, `measures`, `rowCollapseLevels`, `columnCollapseLevels`, `totalName`,
-  `grandTotalName`, `hideTotalRow`, `hideTotalColumn`, `hideSubtotalRow`, `hideSubtotalColumn`; Chart.js
+  `grandTotalName`, `hideTotalRow`, `hideTotalColumn`, `hideSubtotalRow`, `hideSubtotalColumn`, `headerMap` (an object of text to text: `{"amount - sum": "Revenue"}`); Chart.js
   `BubbleChart` and `ScatterChart` `series` (column lists, x then y then size, each optionally ending with an
   options object: `[["height", "weight", "smokers", {"label": "People"}]]`) and `BubbleChart` `scale`; D3
   `ScatterChart` `series` (`[["x", "y"]]`). Column settings: `label`, `type`, `decimals`, `prefix`, `suffix`,

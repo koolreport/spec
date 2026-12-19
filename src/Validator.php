@@ -1538,6 +1538,10 @@ class Validator
             case "text":
                 $ok = is_string($value) || is_int($value) || is_float($value);   // "<" ">" are checked above
                 break;
+            case "textMap":   // PivotTable headerMap: header text => the text shown ("amount - sum" => "Revenue")
+                $ok = is_array($value) && $value && $this->isObject($value)
+                    && !array_filter($value, function ($v) { return !(is_string($v) || is_int($v) || is_float($v)); });
+                break;
             default:   // code: goes into JavaScript code or an HTML attribute in some widgets
                 if (is_int($value) || is_float($value)) {
                     return;
@@ -1556,7 +1560,8 @@ class Validator
                 "column" => "a number or a column name", "paging" => "true, false or {\"pageSize\": n}", "text" => "a string or a number",
                 "code" => "a string or a number", "style" => "a string or {\"th\", \"td\", \"tf\"}",
                 "cardFormat" => "{\"value\": {...}, \"indicator\": {...}}",
-                "plugin" => "one of " . implode(", ", Registry::DATATABLES_PLUGINS), "headers" => "a list of header rows");
+                "plugin" => "one of " . implode(", ", Registry::DATATABLES_PLUGINS), "headers" => "a list of header rows",
+                "textMap" => "an object of text to text, such as {\"amount - sum\": \"Revenue\"}");
             $this->error($path, "in strict mode this takes " . $what[$kind]);
         }
     }

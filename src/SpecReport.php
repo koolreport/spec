@@ -458,7 +458,10 @@ class SpecReport extends \koolreport\KoolReport
         case "calculate":
             $columns = array();
             foreach ($p as $column => $expression) {
-                $columns[$column] = Expression::compile($expression, $this->specParams, $this->extensions("functions"));
+                $exp = Expression::compile($expression, $this->specParams, $this->extensions("functions"));
+                // a column of text is typed so (KoolReport takes a calculated column for a number)
+                $type = Expression::resultType(Expression::bindParams(Expression::parse($expression, array_keys($this->extensions("functions"))), $this->specParams));
+                $columns[$column] = $type === "string" ? array("exp" => $exp, "type" => "string") : $exp;
             }
             return new $class($columns);
         case "group":   // then only the grouped and aggregated columns (Registry::groupColumns)
@@ -979,6 +982,10 @@ class SpecReport extends \koolreport\KoolReport
         $params = $node;
         foreach (Vocabulary::WIDGET_NODE_KEYS as $key) {   // the spec's own keys; the rest are the widget's settings
             unset($params[$key]);
+        }
+        if (isset($params["title"]) && is_string($params["title"])) {
+            // {param} in a widget title, as in headings; escaped where the widget prints its title as HTML
+            $params["title"] = $this->specParams->interpolate($params["title"], Registry::titleIsHtml(Registry::widgetClass($node["widget"])));
         }
         if (isset($node["drill"], $node["data"])) {
             $event = Registry::drillEvent(Registry::widgetClass($node["widget"]));

@@ -18,6 +18,10 @@
 15. A `between` or `notBetween` filter needs two ends (`["amount", "between", 100, 500]`) or a dateRange input (`["orderDate", "between", "@period"]`); before, other forms (such as both ends in one list) were accepted and kept no rows
 16. `Converter::convert()` and `koolreport spec convert <ReportName.php> [ReportName.view.php]`: a report written in PHP becomes a spec (data sources by name, queries, processes, params and inputs, widgets, layout), parsed and never run; what has no spec form is listed with its file, line, code and kind. Needs nikic/php-parser 5 and PHP 7.4+ (suggested, not required: running specs still needs PHP 7.0)
 17. The MCP tool `koolreport_spec_convert` (with koolreport/mcp) returns the converted spec and the not-converted list; data source settings are never returned
+18. `{param}` in a widget's `"title"` shows the param's value, as in headings (escaped where the widget prints its title as HTML: Card, amazing cards, drill-down)
+19. Expression functions `daysBetween(from, to)` (whole days) and `today()` (the report's today, the option `"today"`)
+20. A `calculate` column whose expression gives text (`&`, `concat`, `date`, `if` with text branches, ...) is typed as text; before, every calculated column was a number, so a Table formatted a text column as 0
+21. Strict mode allows the PivotTable setting `headerMap` as an object of text to text, so a header reads "Revenue" instead of "amount - sum"
 
 ## Version 0.1.0
 1. First release: describe a report in JSON (data, pipeline, widgets, layout), validated before it runs; expressions without `eval()`; strict mode for specs from untrusted authors

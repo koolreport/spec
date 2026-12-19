@@ -687,10 +687,14 @@ class Params
      *
      * @internal Not part of the stable API: it may change in a 1.x release
      */
-    public function interpolate($text)
+    public function interpolate($text, $html = false)
     {
-        return preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function ($m) {
-            return array_key_exists($m[1], $this->values) ? $this->display($m[1]) : $m[0];
+        // $html: the text is printed as HTML, so the values put in are escaped (the text around them is the spec's)
+        return preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function ($m) use ($html) {
+            if (!array_key_exists($m[1], $this->values)) {
+                return $m[0];
+            }
+            return $html ? htmlspecialchars((string)$this->display($m[1]), ENT_QUOTES, "UTF-8") : $this->display($m[1]);
         }, $text);
     }
 }

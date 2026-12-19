@@ -23,7 +23,7 @@ class Registry
      * read from the installed packages, so the boundary does not depend on their versions. Some widgets paste
      * settings into JavaScript code or HTML attributes, hence the "code" kind (no quotes, backticks,
      * backslashes or line breaks). Kinds: text, code, bool, int, number, column (a column name), columns,
-     * options, paging, list:<kind>.
+     * options, paging, textMap (an object of text to text), list:<kind>.
      */
     const STRICT_SETTINGS = array(
         '*' => array('title' => 'text', 'columns' => 'columns', 'options' => 'options', 'showFooter' => 'bool',
@@ -36,7 +36,7 @@ class Registry
         'koolreport\\pivot\\widgets\\' => array('rowDimension' => 'code', 'columnDimension' => 'code',
             'measures' => 'list:code', 'rowCollapseLevels' => 'list:int', 'columnCollapseLevels' => 'list:int',
             'totalName' => 'text', 'grandTotalName' => 'text', 'hideTotalRow' => 'bool', 'hideTotalColumn' => 'bool',
-            'hideSubtotalRow' => 'bool', 'hideSubtotalColumn' => 'bool'),
+            'hideSubtotalRow' => 'bool', 'hideSubtotalColumn' => 'bool', 'headerMap' => 'textMap'),
         // Charts that take their points as column lists, x column, y column (and size): [["height", "weight", "smokers"]];
         // Chart.js lets each list end with the dataset's options
         'koolreport\\chartjs\\BubbleChart' => array('series' => 'series:options', 'scale' => 'number'),
@@ -126,6 +126,25 @@ class Registry
      * Export formats and their names on download links: csv built in, xlsx with KoolReport Pro (koolreport/excel)
      */
     public static $exportFormats = Vocabulary::EXPORT_FORMATS;
+
+    /**
+     * Whether a widget prints its "title" setting as HTML (cards, drill-down panels), so a param value put
+     * into it must be escaped; charts pass the title to their library as text
+     *
+     * @param string $class Fully qualified widget class
+     *
+     * @return bool
+     */
+    public static function titleIsHtml($class)
+    {
+        $class = ltrim((string)$class, "\\");
+        foreach (array("koolreport\\widgets\\koolphp\\", "koolreport\\amazing\\", "koolreport\\drilldown\\") as $ns) {
+            if (strpos($class, $ns) === 0) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * The client event a widget fires when an item is clicked, with the clicked row's index in
