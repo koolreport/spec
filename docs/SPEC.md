@@ -46,7 +46,8 @@ report's settings are final, with the same error message.
 
 Other PHP options: `"strict" => true` (below), `"datasets"` (named SQL defined in PHP; see below), `"today" => "2005-05-31"`
 (pins today for relative dates, e.g. for sample data), `"timezone"`, `"weekStart" => "sunday"` (default monday),
-`"request"` (the URL values the input form keeps; default `$_GET`; named `"query"` before 1.0, still read), `"explain" => true` (see Reading a report).
+`"request"` (the URL values the input form keeps; default `$_GET`; named `"query"` before 1.0, still read), `"explain" => true` (see Reading a report),
+`"limits"` (see Strict mode).
 
 **Datasets** are SQL the developer names in PHP, for specs that must not hold SQL (strict mode):
 
@@ -379,6 +380,34 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
   `"$"`, `"%"`, `"300px"`, `"color:red"` are fine.
 
 Params are allowed: they are the safe way to let people vary a report.
+
+**Limits.** In strict mode a report stops when a source, a join or a data store has more than 100,000 rows, or when
+it runs longer than 20 seconds: it raises `\koolreport\spec\LimitException` (a `SpecException`) naming the store,
+e.g. `data.orders: it reads more than 100,000 rows, the limit for this report: filter the rows in the dataset, or
+raise "limits" in PHP`. Change them with `"limits" => array("rows" => 500000, "seconds" => 60)` (a key left out keeps
+its default, `null` turns that kind off), or turn them off with `"limits" => false`. Outside strict mode there are
+none unless `"limits"` is given. Time is checked as rows go by, so one slow query is not cut short: give the database
+its own timeout. Ejected PHP has no limits: it is the developer's code.
+
+## Security model
+
+What a spec cannot do, whoever wrote it, when the report runs with `"strict" => true`:
+
+- **No SQL and no data sources.** A spec reads only the datasets named in PHP, inline rows, and other data stores
+  (`from`, `join`). Values a dataset fixes in PHP (`"params"`) cannot be changed by the spec; only its
+  `"defaults"` can. Columns marked `"hidden"` are removed right after the query, before any step sees them.
+- **No code.** Expressions are parsed and evaluated without `eval()`; steps and functions are the listed ones plus
+  the extensions PHP adds by name. No JavaScript and no HTML go into the page (see the list above).
+- **Bounded work.** The limits above stop a spec that reads, joins or keeps too many rows, or runs too long.
+- **Checked first.** The whole spec is validated before anything runs; an invalid spec runs nothing.
+
+What stays the developer's job:
+
+- the datasets: their SQL, the database user's rights (read-only where possible), and the database's own timeouts;
+- who may open the page and with which values: params come from the URL, so a value that must not change belongs in
+  the dataset's `"params"` in PHP;
+- extensions: an extension step or function runs as PHP, with the same trust as the rest of the app;
+- ejected reports: plain PHP the developer owns, without strict mode or limits.
 
 ## About this report
 

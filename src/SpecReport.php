@@ -24,6 +24,10 @@
  *       ),
  *       "explain" => false,             // true: "how this report works" and, under each widget,
  *                                       // "how was this computed" (queries, bound values, row counts)
+ *       "limits" => null,               // array("rows" => 100000, "seconds" => 20) by default in strict mode,
+ *                                       //   none otherwise: the run stops with a LimitException when a source,
+ *                                       //   a join or a data store has more rows, or the report runs longer;
+ *                                       //   false: no limits; a key set to null: no limit of that kind
  *   ));
  *   $report->run()->render();
  *
@@ -71,7 +75,11 @@ class SpecReport extends \koolreport\KoolReport
     public function __construct($spec, $options = array())
     {
         $this->spec = static::load($spec);
+        if (!isset($options["__started"])) {
+            $options["__started"] = microtime(true);   // the "seconds" limit counts from here (choices included)
+        }
         $this->specOptions = $options;
+        static::limitsOf($options);   // a wrong "limits" option is an error before anything runs
         $this->viewDir = __DIR__;
         if (isset($options["__params"])) {
             // a run of the stores that list a param's choices (see resolveChoices)
@@ -214,6 +222,46 @@ class SpecReport extends \koolreport\KoolReport
         return array("dataSources" => $sources);
     }
 
+    /** The default "limits" in strict mode */
+    const LIMITS = array("rows" => 100000, "seconds" => 20);
+
+    /**
+     * The limits a run has, from the "limits" option (by default LIMITS in strict mode, none otherwise)
+     *
+     * @param array $options The report's options
+     *
+     * @return array|null array("rows" => int|null, "seconds" => float|null), or null for none
+     * @throws SpecException When the option is not false, null or an array of rows and seconds
+     *
+     * @internal Not part of the stable API: the "limits" option is
+     */
+    public static function limitsOf($options)
+    {
+        $given = array_key_exists("limits", $options) ? $options["limits"] : null;
+        if ($given === false || ($given === null && empty($options["strict"]))) {
+            return null;
+        }
+        if ($given !== null && !is_array($given)) {
+            throw new SpecException(array(array("path" => "", "message" => "the option \"limits\" must be false or an array with \"rows\" and \"seconds\"")));
+        }
+        $limits = array_merge(static::LIMITS, (array) $given);
+        foreach ($limits as $key => $value) {
+            if (!array_key_exists($key, static::LIMITS)) {
+                throw new SpecException(array(array("path" => "", "message" => "the option \"limits\" has \"$key\": it takes \"rows\" and \"seconds\"")));
+            }
+            if ($value === false) {
+                $limits[$key] = $value = null;
+            }
+            if ($value !== null && (!is_numeric($value) || $value <= 0 || ($key === "rows" && (int) $value != $value))) {
+                throw new SpecException(array(array("path" => "", "message" => "the option \"limits\": \"$key\" must be " . ($key === "rows" ? "a whole number" : "a number") . " above 0, or null for no limit")));
+            }
+        }
+        if ($limits["rows"] === null && $limits["seconds"] === null) {
+            return null;
+        }
+        return array("rows" => $limits["rows"] === null ? null : (int) $limits["rows"], "seconds" => $limits["seconds"] === null ? null : (float) $limits["seconds"]);
+    }
+
     protected function setup()
     {
         $sources = array();
@@ -228,7 +276,13 @@ class SpecReport extends \koolreport\KoolReport
         }
         $data = Utility::get($this->spec, "data", array());
         $nodes = array();
-        $build = function ($store) use (&$build, &$nodes, $data) {
+        // guards for the "limits" option: after each source and join, and before each data store
+        $limits = static::limitsOf($this->specOptions);
+        $started = $this->specOptions["__started"];
+        $guard = function ($node, $path, $what) use ($limits, $started) {
+            return $limits === null ? $node : $node->pipe(new Limit($path, $what, $limits["rows"], $limits["seconds"], $started));
+        };
+        $build = function ($store) use (&$build, &$nodes, $data, $guard) {
             if (isset($nodes[$store])) {
                 return $nodes[$store];
             }
@@ -237,7 +291,7 @@ class SpecReport extends \koolreport\KoolReport
             if (isset($def["join"])) {
                 $j = $def["join"];
                 $class = Registry::$joins[Utility::get($j, "type", "inner")];
-                $node = new $class($build($j["left"]), $build($j["right"]), $j["on"]);
+                $node = $guard(new $class($build($j["left"]), $build($j["right"]), $j["on"]), "data.$store", "the join makes");
             } elseif (isset($def["from"])) {
                 // the other store's last node: its rows go to both stores (a node pipes to every destination)
                 $node = $build($def["from"]);
@@ -260,6 +314,9 @@ class SpecReport extends \koolreport\KoolReport
                     $node = $node->query($def["query"])->params($bound);
                 }
             }
+            if (!isset($def["join"]) && !isset($def["from"])) {
+                $node = $guard($node, "data.$store", "it reads");
+            }
             $explain = !empty($this->specOptions["explain"]);
             if ($explain) {
                 $counter = new Counter();
@@ -281,7 +338,7 @@ class SpecReport extends \koolreport\KoolReport
             return $nodes[$store] = $node;
         };
         foreach (Utility::get($this->specOptions, "__only", array_keys($data)) as $store) {
-            $build($store)->pipe($this->dataStore($store));
+            $guard($build($store), "data.$store", "it holds")->pipe($this->dataStore($store));
         }
     }
 

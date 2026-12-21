@@ -186,6 +186,7 @@ require __DIR__ . "/from.php";
 
 // The columns of each store step by step, and the mistakes they show.
 require __DIR__ . "/columns.php";
+require __DIR__ . "/limits.php";
 
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";
