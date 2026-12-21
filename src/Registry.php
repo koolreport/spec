@@ -257,6 +257,33 @@ class Registry
     }
 
     /**
+     * The data stores a store reads its rows from: the two sides of a "join", the store named by "from"; none for a
+     * store with its own source. Names that are not text are left out.
+     *
+     * @param mixed $def A store's definition
+     *
+     * @return array list of store names
+     */
+    public static function storeInputs($def)
+    {
+        $out = array();
+        if (!is_array($def)) {
+            return $out;
+        }
+        if (isset($def["join"]) && is_array($def["join"])) {
+            foreach (array("left", "right") as $side) {
+                if (isset($def["join"][$side]) && is_string($def["join"][$side])) {
+                    $out[] = $def["join"][$side];
+                }
+            }
+        }
+        if (isset($def["from"]) && is_string($def["from"])) {
+            $out[] = $def["from"];
+        }
+        return $out;
+    }
+
+    /**
      * Names in dependency order (each after those it depends on, otherwise in the given order), and the name whose
      * dependencies were being followed when a cycle showed up (null when there is none)
      *

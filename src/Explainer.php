@@ -209,6 +209,9 @@ class Explainer
             return "$left joined with $right on " . implode(" and ", $on)
                 . (isset($j["type"]) && isset($kinds[$j["type"]]) ? $kinds[$j["type"]] : " (only rows found in both).");
         }
+        if (isset($def["from"]) && is_string($def["from"])) {
+            return "the rows of " . $def["from"] . ", after its steps.";
+        }
         if (isset($def["rows"]) && is_array($def["rows"])) {
             $first = reset($def["rows"]);
             return count($def["rows"]) . " row(s) written in the spec" . (is_array($first) ? ", columns " . implode(", ", array_keys($first)) : "") . ".";

@@ -11,7 +11,7 @@
  *                                       //   "defaults" (values the spec may replace), "label", "description",
  *                                       //   "columns" => name => array("label", "type", "hidden" => true))
  *       "params" => $_GET,              // values for the spec's declared params
- *       "strict" => false,              // true: datasets/rows/joins only, no queries, no JavaScript
+ *       "strict" => false,              // true: datasets/rows/joins/from only, no queries, no JavaScript
  *       "today" => null,                // optional fixed "today" for relative dates, e.g. "2005-05-31"
  *       "timezone" => null,             // optional, default date_default_timezone_get()
  *       "weekStart" => "monday",        // or "sunday"
@@ -238,6 +238,9 @@ class SpecReport extends \koolreport\KoolReport
                 $j = $def["join"];
                 $class = Registry::$joins[Utility::get($j, "type", "inner")];
                 $node = new $class($build($j["left"]), $build($j["right"]), $j["on"]);
+            } elseif (isset($def["from"])) {
+                // the other store's last node: its rows go to both stores (a node pipes to every destination)
+                $node = $build($def["from"]);
             } elseif (isset($def["rows"])) {
                 $node = $this->src("__rows_" . $store);
             } elseif (isset($def["dataset"])) {
@@ -343,12 +346,8 @@ class SpecReport extends \koolreport\KoolReport
         $l = $lineage[$store];
         $def = $l["source"];
         $html = "";
-        if (isset($def["join"])) {
-            foreach (array("left", "right") as $side) {
-                if (isset($def["join"][$side])) {
-                    $html .= $this->lineageHtml($def["join"][$side], $lineage, $explainer, $seen);
-                }
-            }
+        foreach (Registry::storeInputs($def) as $input) {   // the stores it reads first
+            $html .= $this->lineageHtml($input, $lineage, $explainer, $seen);
         }
         $rows = function ($n) {
             return " <b>→ " . number_format($n) . " row" . ($n === 1 ? "" : "s") . "</b>";

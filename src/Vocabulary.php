@@ -28,7 +28,7 @@ class Vocabulary
         'dateRange' => array('dateRange'),
     );
     const OPTION_KEYS = array('data', 'value', 'label');
-    const STORE_KEYS = array('source', 'query', 'params', 'steps', 'note', 'dataset', 'rows', 'join');
+    const STORE_KEYS = array('source', 'query', 'params', 'steps', 'note', 'dataset', 'rows', 'join', 'from');
     const STEPS = array(
         'filter' => 'koolreport\\processes\\Filter',
         'group' => 'koolreport\\processes\\Group',

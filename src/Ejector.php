@@ -459,11 +459,10 @@ class Ejector
         if ($this->functionNamesUsed()) {
             $body[] = "";
         }
-        $joined = array();
+        $joined = array();   // stores other stores read (a join's sides, a "from"): kept in a variable
         foreach ($this->stores() as $def) {
-            if (isset($def["join"]["left"], $def["join"]["right"])) {
-                $joined[$def["join"]["left"]] = true;
-                $joined[$def["join"]["right"]] = true;
+            foreach (Registry::storeInputs($def) as $input) {
+                $joined[$input] = true;
             }
         }
         foreach ($this->orderedStores() as $store) {
@@ -551,6 +550,9 @@ class Ejector
             $j = $def["join"];
             $class = Registry::$joins[isset($j["type"]) ? $j["type"] : "inner"];
             return "(new \\$class(\$" . $this->varName("node_" . $j["left"]) . ", \$" . $this->varName("node_" . $j["right"]) . ", " . $this->export($j["on"]) . "))";
+        }
+        if (isset($def["from"])) {
+            return "\$" . $this->varName("node_" . $def["from"]);
         }
         if (isset($def["rows"])) {
             return "\$this->src(" . $this->export("{$store}_rows") . ")";
@@ -1142,13 +1144,13 @@ class Ejector
     }
 
     /**
-     * Stores in an order where the sides of a join come before the join
+     * Stores in an order where the stores a store reads (a join's sides, a "from") come before it
      */
     protected function orderedStores()
     {
         $stores = $this->stores();
         list($order) = Registry::dependencyOrder(array_keys($stores), function ($store) use ($stores) {
-            return isset($stores[$store]["join"]) ? array($stores[$store]["join"]["left"], $stores[$store]["join"]["right"]) : array();
+            return Registry::storeInputs($stores[$store]);
         });
         return $order;
     }

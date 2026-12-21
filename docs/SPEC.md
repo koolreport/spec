@@ -93,11 +93,15 @@ Each store is exactly one of:
 | a registered dataset (SQL defined in PHP) | `{"dataset": "sales_by_line", "params": {":year": "@year"}}` |
 | inline rows | `{"rows": [{"region": "North", "sales": 120500}, {"region": "South", "sales": 98750}]}` |
 | a join of two other stores | `{"join": {"left": "targets", "right": "actuals", "on": {"productLine": "productLine"}, "type": "inner"}}` (`type`: `inner`, `left` (every left row), `right` (every right row) or `full` (every row of both)) |
+| the rows of another store, after its steps, through more steps (the source is read once) | `{"from": "orders", "steps": [{"group": {"by": "country", "sum": "amount"}}]}` |
 <!-- spec:stores:end -->
 
 - Put values into SQL only through `params`: `":name"` => a literal, or a param reference (see Params).
   Lists work with `IN (:name)`. Never write values inside the SQL string.
 - Any store can add `"steps"`: a list applied in order. Each step is an object with one key.
+- `"from"` takes another store's rows after its steps, so stores that share their first steps write them once and
+  read the source once: `"orders"` filters, `"byCountry"` is `{"from": "orders", "steps": [{"group": ...}]}`.
+  Stores may read each other in a chain, never in a cycle.
 
 ## Steps
 
@@ -353,7 +357,7 @@ $report = new \koolreport\spec\SpecReport(__DIR__ . "/sales.json", array(
 
 `"strict" => true` in the PHP options, for specs written by end users or generated from their questions:
 
-- only `dataset`, `rows` and `join` stores (no data sources or SQL); values fixed on a dataset in PHP stay fixed;
+- only `dataset`, `rows`, `join` and `from` stores (no data sources or SQL); values fixed on a dataset in PHP stay fixed;
 - no JavaScript anywhere (no `clientEvents`, no `function`/`=>` strings in `options`) and no HTML: `<` and `>`
   are errors in widget settings, options and inline rows. Tables show data as text and `format` results are
   escaped;

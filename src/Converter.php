@@ -123,6 +123,7 @@ class Converter
                 $this->skip(null, "\$this->params[\"$name\"]", "the param \"$name\" is read but has no default value: declared as " . ($type === "dateRange" ? "a date range" : "text") . "; check its type", "context");
             }
         }
+        $this->sharedBranches();
         // in the order a person writes a spec
         $spec = array_merge(array("version" => 1), isset($spec["title"]) ? array("title" => $spec["title"]) : array(),
             $this->params ? array("params" => $this->params) : array(),
@@ -412,7 +413,7 @@ class Converter
                 if ($e instanceof Expr\Assign && $e->var instanceof Expr\Variable && is_string($e->var->name)) {
                     unset($vars[$e->var->name]);
                     $this->broken[$e->var->name] = true;
-                    $vars[$e->var->name] = $this->pipeline($e->expr, $vars);
+                    $vars[$e->var->name] = $this->branchPoint($this->pipeline($e->expr, $vars), $e->var->name);
                     unset($this->broken[$e->var->name]);
                 } else {
                     $this->pipeline($e, $vars);
@@ -491,7 +492,7 @@ class Converter
             return $p;
         case "saveTo":
             if (isset($args[0]) && $args[0]->value instanceof Expr\Variable && is_string($args[0]->value->name)) {
-                $vars[$args[0]->value->name] = $p;
+                $vars[$args[0]->value->name] = $this->branchPoint($p, $args[0]->value->name);
                 return $p;
             }
             throw new ConverterSkip("saveTo() without a variable");
@@ -500,7 +501,8 @@ class Converter
             $store = $this->dataStoreName($arg);
             if ($store !== null) {
                 $this->stores[$store] = $this->storeOf($p);
-                return $p;
+                // what is piped on from the data store reads its rows
+                return array("from" => $store, "steps" => array());
             }
             if ($arg instanceof Expr\New_) {
                 foreach ($this->steps($arg) as $step) {
@@ -531,11 +533,71 @@ class Converter
     protected function storeOf($p)
     {
         $s = array();
-        foreach (array("rows", "source", "query", "params") as $k) {
+        foreach (array("rows", "source", "query", "params", "from") as $k) {
             if (array_key_exists($k, $p)) $s[$k] = $p[$k];
         }
         if (!empty($p["steps"])) $s["steps"] = $p["steps"];
+        if (isset($p["_branch"])) $s["_branch"] = $p["_branch"];   // read by sharedBranches()
         return $s;
+    }
+
+    /**
+     * A pipeline kept in a variable ($node = ...; ->saveTo($node)) is where stores may branch: marked with the variable
+     * and its steps so far, unless it is a data store's rows already
+     */
+    protected function branchPoint($p, $var)
+    {
+        if (isset($p["from"]) && empty($p["steps"])) return $p;
+        $p["_branch"] = array("var" => $var, "at" => count($p["steps"]), "base" => $this->storeOf(array_diff_key($p, array("_branch" => 1))));
+        $p["_branch"]["base"]["steps"] = array_slice($p["steps"], 0, $p["_branch"]["at"]);
+        if (!$p["_branch"]["base"]["steps"]) unset($p["_branch"]["base"]["steps"]);
+        return $p;
+    }
+
+    /**
+     * Stores that branch from the same variable become stores "from" a store holding what they share (named after
+     * the variable), so its source is read once, as in the PHP; a branch used by one store stays as it is
+     */
+    protected function sharedBranches()
+    {
+        $groups = array();
+        foreach ($this->stores as $name => $def) {
+            if (isset($def["_branch"])) {
+                $groups[$def["_branch"]["var"] . "#" . $def["_branch"]["at"] . "#" . json_encode($def["_branch"]["base"])][] = $name;
+            }
+        }
+        foreach ($groups as $names) {
+            if (count($names) < 2) continue;
+            $branch = $this->stores[$names[0]]["_branch"];
+            // a store that holds just the shared part is the one the others read; else a new store holds it
+            $shared = null;
+            foreach ($names as $name) {
+                if (count(isset($this->stores[$name]["steps"]) ? $this->stores[$name]["steps"] : array()) === $branch["at"]) {
+                    $shared = $name;
+                    break;
+                }
+            }
+            if ($shared === null) {
+                $shared = $this->autoName(preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $branch["var"]) ? $branch["var"] : "shared", true);
+                $this->stores[$shared] = $branch["base"];
+            }
+            foreach ($names as $name) {
+                if ($name === $shared) continue;
+                $def = $this->stores[$name];
+                $rest = array_slice(isset($def["steps"]) ? $def["steps"] : array(), $branch["at"]);
+                $this->stores[$name] = array("from" => $shared) + ($rest ? array("steps" => $rest) : array());
+            }
+            // the shared store first, as a person would write it
+            $ordered = array();
+            foreach ($this->stores as $name => $def) {
+                if ($name === $names[0]) $ordered[$shared] = $this->stores[$shared];
+                if ($name !== $shared) $ordered[$name] = $def;
+            }
+            $this->stores = $ordered;
+        }
+        foreach ($this->stores as $name => $def) {
+            unset($this->stores[$name]["_branch"]);
+        }
     }
 
     protected function dataStoreName($e)
@@ -1467,9 +1529,7 @@ class Converter
             $this->sortedStores[$base] = $sorted;   // listed if a later widget shows $base
         }
         $name = $this->autoName($base, false);
-        $def = $this->stores[$base];
-        $def["steps"] = array_merge(isset($def["steps"]) ? $def["steps"] : array(), $steps);
-        $this->stores[$name] = $def;
+        $this->stores[$name] = array("from" => $base, "steps" => $steps);
         return $name;
     }
 

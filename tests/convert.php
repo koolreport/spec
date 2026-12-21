@@ -91,14 +91,15 @@ PHP;
 $r = convertReport($class, $view);
 $s = $r["json"];
 check("convert: nothing skipped in a plain report", $r["skipped"] === array(), json_encode($r["reasons"]));
-check("convert: the data source is kept as PHP options", $r["sources"]["sales"]["fieldSeparator"] === ";" && $s["data"]["top"]["source"] === "sales");
-check("convert: a saveTo branch gives each store the steps before it", json_encode(array_slice($s["data"]["top"]["steps"], 0, 3)) === json_encode($s["data"]["all"]["steps"])
-    && count($s["data"]["all"]["steps"]) === 3, json_encode($s["data"]));
+check("convert: the data source is kept as PHP options", $r["sources"]["sales"]["fieldSeparator"] === ";" && $s["data"]["all"]["source"] === "sales");
+check("convert: saveTo branches: the store holding the shared part comes first, the other reads it with \"from\"",
+    array_keys($s["data"]) === array("all", "top") && $s["data"]["top"]["from"] === "all" && count($s["data"]["top"]["steps"]) === 3
+    && count($s["data"]["all"]["steps"]) === 3 && !isset($s["data"]["top"]["source"]), json_encode($s["data"]));
 check("convert: Filter operator aliases take the spec's names", $s["data"]["all"]["steps"][0]["filter"][0] === array("country", "startWith", "U"));
 check("convert: {#} is a rowNumber step from 0, {col} is [col]", $s["data"]["all"]["steps"][1] === array("rowNumber" => array("n" => 0))
     && $s["data"]["all"]["steps"][2] === array("calculate" => array("total" => "([price] * [qty])")), json_encode($s["data"]["all"]["steps"]));
-check("convert: Group columns written as text become lists", $s["data"]["top"]["steps"][3]["group"] === array("by" => "customer", "sum" => array("total", "qty")));
-check("convert: Limit(array(10)) is 10", $s["data"]["top"]["steps"][5]["limit"] === 10);
+check("convert: Group columns written as text become lists", $s["data"]["top"]["steps"][0]["group"] === array("by" => "customer", "sum" => array("total", "qty")));
+check("convert: Limit(array(10)) is 10", $s["data"]["top"]["steps"][2]["limit"] === 10);
 check("convert: <h1> is the title (entities decoded), <p> a text, <h3> a heading", $s["title"] === "Top & customers"
     && $s["layout"][0] === array("text" => "Sales by customer") && $s["layout"][2] === array("heading" => "All rows"), json_encode($s["layout"]));
 check("convert: a Bootstrap row is a row with spans", isset($s["layout"][1]["row"]) && $s["layout"][1]["row"][0]["span"] === 8
@@ -353,6 +354,31 @@ check("convert C2: a CalculatedColumn function of the row is an expression; PHP 
 $r = convertReport('class SalesReport extends \koolreport\KoolReport { protected function setup() { $this->src("s")->pipe(new \koolreport\processes\CalculatedColumn(array("t" => function ($row) { return $row["a"] * $row["b"]; })))->pipe($this->dataStore("d")); } }');
 check("convert C2: function (\$row) { return \$row[\"a\"] * \$row[\"b\"]; } is ([a] * [b])", $r["json"]["data"]["d"]["steps"][0]["calculate"]["t"] === "([a] * [b])", json_encode($r["json"]["data"]));
 
+// Branches of a variable that no store holds alone: a store named after the variable holds the shared part
+$r = convertReport('class SalesReport extends \koolreport\KoolReport { protected function setup() {
+    $node = $this->src("s")->query("SELECT * FROM o")->pipe(new \koolreport\processes\Filter(array(array("amount", ">", 0))));
+    $node->pipe(new \koolreport\processes\Group(array("by" => "country", "sum" => "amount")))->pipe($this->dataStore("byCountry"));
+    $node->pipe(new \koolreport\processes\Group(array("by" => "city", "sum" => "amount")))->pipe($this->dataStore("byCity"));
+    $one = $this->src("s")->query("SELECT 2");
+    $one->pipe(new \koolreport\processes\Limit(array(3)))->pipe($this->dataStore("alone"));
+} }');
+$s = $r["json"];
+check("convert: branches no store holds alone read a new store named after the variable", array_keys($s["data"]) === array("node", "byCountry", "byCity", "alone")
+    && $s["data"]["node"] === array("source" => "s", "query" => "SELECT * FROM o", "steps" => array(array("filter" => array(array("amount", ">", 0)))))
+    && $s["data"]["byCountry"]["from"] === "node" && count($s["data"]["byCountry"]["steps"]) === 1 && $s["data"]["byCity"]["from"] === "node", json_encode($s["data"]));
+check("convert: a variable used by one store stays as it is", $s["data"]["alone"] === array("source" => "s", "query" => "SELECT 2", "steps" => array(array("limit" => 3))), json_encode($s["data"]["alone"]));
+$withLayout = array("data" => $s["data"], "layout" => array(array("widget" => "Table", "data" => "byCountry")));
+check("convert: the converted spec is valid", \koolreport\spec\Validator::validate($withLayout, array("dataSources" => array("s" => array()))) === array(),
+    json_encode(\koolreport\spec\Validator::validate($withLayout, array("dataSources" => array("s" => array())))));
+
+// A chain that goes on after a data store reads that store's rows
+$r = convertReport('class SalesReport extends \koolreport\KoolReport { protected function setup() {
+    $this->src("s")->query("SELECT 1")->pipe($this->dataStore("raw"))->pipe(new \koolreport\processes\Sort(array("a" => "desc")))->pipe($this->dataStore("sorted"));
+} }');
+$s = $r["json"];
+check("convert: piping on after a data store is \"from\" that store", $s["data"]["raw"] === array("source" => "s", "query" => "SELECT 1")
+    && $s["data"]["sorted"] === array("from" => "raw", "steps" => array(array("sort" => array("a" => "desc")))), json_encode($s["data"]));
+
 // DataStore methods in the view: a store with the extra steps
 $r = convertReport('class SalesReport extends \koolreport\KoolReport { protected function setup() { $this->src("s")->query("SELECT 1")->pipe(new \koolreport\processes\Sort(array("a" => "asc")))->pipe($this->dataStore("d")); } }', <<<'PHP'
 <?php
@@ -371,9 +397,9 @@ PHP
 );
 $s = $r["json"];
 check("convert C2: ->data() is the store itself", $s["layout"][0]["data"] === "d");
-check("convert C2: filter/only/top are steps after the store's own", $s["data"][$s["layout"][1]["data"]]["steps"] === array(array("sort" => array("a" => "asc")),
-    array("filter" => array(array("amount", ">", 10))), array("only" => array("a", "amount")), array("limit" => 5)) && $s["data"][$s["layout"][1]["data"]]["query"] === "SELECT 1", json_encode($s["data"]));
-check("convert C2: where/whereNotIn/except through a view variable", array_slice($s["data"][$s["layout"][2]["data"]]["steps"], 1) === array(array("filter" => array(array("country", "=", "USA"))),
+check("convert C2: filter/only/top are steps on the rows of the store (\"from\")", $s["data"][$s["layout"][1]["data"]] === array("from" => "d", "steps" => array(
+    array("filter" => array(array("amount", ">", 10))), array("only" => array("a", "amount")), array("limit" => 5))), json_encode($s["data"]));
+check("convert C2: where/whereNotIn/except through a view variable", $s["data"][$s["layout"][2]["data"]]["steps"] === array(array("filter" => array(array("country", "=", "USA"))),
     array("filter" => array(array("city", "notIn", array("NYC")))), array("remove" => array("x"))), json_encode($s["data"]));
 check("convert C2: ->sort() is listed only when a later widget shows the store", hasReason($r, "content: DataStore->sort() sorts \"d\" itself") && count(array_filter($r["reasons"], function ($x) { return strpos($x, "DataStore->sort()") !== false; })) === 1);
 check("convert C2: DataStore methods with a PHP function, or on a store not converted, are listed", hasReason($r, "DataStore->filter() with a PHP function") && hasReason($r, "on \"ghost\", which was not converted"), json_encode($r["reasons"]));

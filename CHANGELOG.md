@@ -22,6 +22,9 @@
 19. Expression functions `daysBetween(from, to)` (whole days) and `today()` (the report's today, the option `"today"`)
 20. A `calculate` column whose expression gives text (`&`, `concat`, `date`, `if` with text branches, ...) is typed as text; before, every calculated column was a number, so a Table formatted a text column as 0
 21. Strict mode allows the PivotTable setting `headerMap` as an object of text to text, so a header reads "Revenue" instead of "amount - sum"
+22. A data store can take another store's rows: `{"from": "orders", "steps": [...]}` goes on from the rows of `orders` after its steps, so stores that share their first steps write them once and the source is read once (also in strict mode, in eject and in the explanation). Stores read each other in a chain, never in a cycle (through `from` or `join`)
+23. `Converter`: stores that branch from one pipeline (`->saveTo($node)`, `$node = ...`, a chain going on after a data store, `$this->dataStore("x")->filter(...)` in the view) become `from` stores instead of repeating the source and its steps
+24. `Columns`: the columns a step reads and makes, and the columns after each step. The validator warns about a step that reads a column the store does not have at that point (with the columns it has, and a hint when a `copy` is written the wrong way round) and about a Google or Chart.js chart given one column (it draws no values), wherever the columns are known without running (inline rows, datasets with declared columns, the stores those feed)
 
 ## Version 0.1.0
 1. First release: describe a report in JSON (data, pipeline, widgets, layout), validated before it runs; expressions without `eval()`; strict mode for specs from untrusted authors

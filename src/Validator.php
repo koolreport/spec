@@ -278,6 +278,13 @@ class Validator
             }
         }
         $this->decideAllWarnings($data, Registry::layoutNodes($layout));
+        // Columns known without running (inline rows, declared dataset columns, the stores they feed): a step reading
+        // a column that is not there, a chart given one column. Only on a spec with no errors, which it can read.
+        if (!$this->errors) {
+            foreach (Columns::problems($spec, Columns::known($spec, $this->options)) as $p) {
+                $this->warning($p["path"], $p["message"]);
+            }
+        }
     }
 
     /**
@@ -404,9 +411,9 @@ class Validator
                     }
                 }
             }
-            // a store that also feeds a join or a param's choices is not guarded by the layout
+            // a store that also feeds another store (a join, a "from") or a param's choices is not guarded by the layout
             foreach ($data as $def) {
-                if (isset($def["join"]) && is_array($def["join"]) && in_array($store, array(isset($def["join"]["left"]) ? $def["join"]["left"] : null, isset($def["join"]["right"]) ? $def["join"]["right"] : null), true)) {
+                if (in_array($store, Registry::storeInputs($def), true)) {
                     $guarded = false;
                 }
             }
@@ -651,16 +658,23 @@ class Validator
             $this->error($path, "data store names are letters, digits and _");
         }
         if (!$this->isObject($def)) {
-            $this->error($path, "must be an object with \"source\" (+ \"query\" or \"dataset\"), \"rows\" or \"join\"");
+            $this->error($path, "must be an object with \"source\" (+ \"query\" or \"dataset\"), \"rows\", \"join\" or \"from\"");
             return;
         }
         $this->checkKeys($path, $def, Vocabulary::STORE_KEYS);
-        $kinds = array_values(array_intersect(array("source", "dataset", "rows", "join"), array_keys($def)));
+        $kinds = array_values(array_intersect(array("source", "dataset", "rows", "join", "from"), array_keys($def)));
         if (count($kinds) !== 1) {
-            $this->error($path, "needs exactly one of \"source\" (with an optional \"query\"), \"dataset\", \"rows\" or \"join\"");
+            $this->error($path, "needs exactly one of \"source\" (with an optional \"query\"), \"dataset\", \"rows\", \"join\" or \"from\"");
         }
         if ($this->strict() && isset($def["source"])) {
-            $this->error("$path.source", "strict mode allows registered datasets, rows and joins only, not data sources directly");
+            $this->error("$path.source", "strict mode allows registered datasets, rows, joins and \"from\" only, not data sources directly");
+        }
+        if (isset($def["from"])) {
+            if (!is_string($def["from"]) || !isset($data[$def["from"]])) {
+                $this->error("$path.from", "must name another data store in \"data\"" . (is_string($def["from"]) && $data ? "; there are: " . implode(", ", array_keys($data)) : ""));
+            } elseif ($def["from"] === $name) {
+                $this->error("$path.from", "names this store itself; name the store whose rows it takes");
+            }
         }
         if (isset($def["source"])) {
             $sources = isset($this->options["dataSources"]) ? array_keys($this->options["dataSources"]) : null;
@@ -819,7 +833,18 @@ class Validator
                     $used[$ref[0]] = true;
                 }
             };
-            $collect($data[$def["options"]["data"]]);
+            // the store, and the stores it reads its rows from
+            $seen = array();
+            $stores = array($def["options"]["data"]);
+            while ($stores) {
+                $store = array_shift($stores);
+                if (isset($seen[$store]) || !isset($data[$store])) {
+                    continue;
+                }
+                $seen[$store] = true;
+                $collect($data[$store]);
+                $stores = array_merge($stores, Registry::storeInputs($data[$store]));
+            }
             $parents = isset($def["dependsOn"]) && is_array($def["dependsOn"]) ? $def["dependsOn"] : array();
             foreach (array_keys($used) as $other) {
                 if ($other !== $name && !in_array($other, $parents, true)) {
@@ -832,11 +857,11 @@ class Validator
     protected function checkJoinCycles($data)
     {
         list(, $cycle) = Registry::dependencyOrder(array_keys($data), function ($name) use ($data) {
-            $j = isset($data[$name]["join"]) && is_array($data[$name]["join"]) ? $data[$name]["join"] : array();
-            return array(isset($j["left"]) ? $j["left"] : null, isset($j["right"]) ? $j["right"] : null);
+            return Registry::storeInputs($data[$name]);
         });
         if ($cycle !== null) {
-            $this->error("data.$cycle.join", "joins form a cycle");
+            $key = isset($data[$cycle]["from"]) ? "from" : "join";
+            $this->error("data.$cycle.$key", "stores read each other in a cycle (through \"join\" or \"from\")");
         }
     }
 

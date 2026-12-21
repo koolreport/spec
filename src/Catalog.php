@@ -86,8 +86,12 @@ class Catalog
         return $out;
     }
 
-    // The columns a dataset's "columns" setting declares (hidden ones left out), or null when it has none
-    protected static function declaredColumns($ds)
+    /**
+     * The columns a dataset's "columns" setting declares (hidden ones left out), or null when it has none
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function declaredColumns($ds)
     {
         if (!isset($ds["columns"]) || !is_array($ds["columns"]) || !$ds["columns"]) {
             return null;

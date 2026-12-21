@@ -26,9 +26,9 @@
     },
     "title": {
       "title": "Title",
-      "description": "Shown as the page heading; {param} is replaced by the param's value",
+      "description": "Shown as the page heading; {param} is replaced by the param's value (in a widget's title too)",
       "type": "string",
-      "x-doc": "shown as the page heading; `{param}` is replaced by the param's value"
+      "x-doc": "shown as the page heading; `{param}` is replaced by the param's value (in a widget's `title` too)"
     },
     "about": {
       "title": "About this report",
@@ -1231,6 +1231,35 @@
           "additionalProperties": false,
           "x-doc": "a join of two other stores",
           "x-example": "`{\"join\": {\"left\": \"targets\", \"right\": \"actuals\", \"on\": {\"productLine\": \"productLine\"}, \"type\": \"inner\"}}`"
+        },
+        {
+          "required": [
+            "from"
+          ],
+          "properties": {
+            "from": {
+              "title": "From store",
+              "description": "Another data store: its rows, after its own steps, go on through this store's steps. Its source is read once for both",
+              "type": "string"
+            },
+            "steps": {
+              "title": "Steps",
+              "$ref": "#/$defs/steps"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-doc": "the rows of another store, after its steps, through more steps (the source is read once)",
+          "x-example": "`{\"from\": \"orders\", \"steps\": [{\"group\": {\"by\": \"country\", \"sum\": \"amount\"}}]}`"
         }
       ]
     },

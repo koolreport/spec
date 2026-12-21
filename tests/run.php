@@ -181,6 +181,12 @@ require __DIR__ . "/additions.php";
 // What the business dashboards needed: titles with {param}, daysBetween/today, text columns, headerMap.
 require __DIR__ . "/gaps.php";
 
+// A store that takes its rows from another store.
+require __DIR__ . "/from.php";
+
+// The columns of each store step by step, and the mistakes they show.
+require __DIR__ . "/columns.php";
+
 // The JSON Schema lists the same names as the code.
 require __DIR__ . "/schema.php";
 
