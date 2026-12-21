@@ -205,6 +205,15 @@ PHP
 $s = $r["json"];
 check("convert: rows in a view variable (a table) become one store both widgets share", $s["data"]["data"]["rows"] === array(array("month" => "Jan", "sales" => 10), array("month" => "Feb", "sales" => 20))
     && $s["layout"][1]["data"] === "data" && $s["layout"][2]["data"] === "data" && count($s["data"]) === 3, json_encode($s["data"]));
+// a view variable PHP changes after setting it (columns added in a loop) is not taken at its first value
+$rc = convertReport('class SalesReport extends \koolreport\KoolReport { protected function setup() { $this->src("db")->query("SELECT 1")->pipe($this->dataStore("d")); } }',
+    '<?php $cols = array("month"); for ($i = 1; $i <= 2; $i++) { array_push($cols, "Dataset " . $i); } $more = array("a"); $more[] = "b"; $same = array("x", "y");
+\koolreport\chartjs\ColumnChart::create(array("dataSource" => $this->dataStore("d"), "columns" => $cols));
+\koolreport\chartjs\ColumnChart::create(array("dataSource" => $this->dataStore("d"), "columns" => $more));
+\koolreport\chartjs\ColumnChart::create(array("dataSource" => $this->dataStore("d"), "columns" => $same)); ?>');
+$wc = array_map(function ($n) { return isset($n["columns"]) ? $n["columns"] : null; }, $rc["json"]["layout"]);
+check("convert: columns changed after they are set are left out and listed; unchanged ones are kept", $wc[0] === null && $wc[1] === null && $wc[2] === array("x" => array(), "y" => array())
+    && hasReason($rc, "uses \$cols, which PHP code changes after it is set") && hasReason($rc, "uses \$more, which PHP code changes after it is set"), json_encode(array($wc, $rc["reasons"])));
 check("convert: columns from a view variable", $s["layout"][1]["columns"] === array("month" => array(), "sales" => array("prefix" => "$")), json_encode($s["layout"][1]));
 check("convert: a heading inside a form", $s["layout"][0] === array("heading" => "Inside a form"));
 check("convert: a simple variable that nothing converted uses is not listed", !hasReason($r, "\$queue"));

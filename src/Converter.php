@@ -464,7 +464,7 @@ class Converter
     {
         if ($e instanceof Expr\Variable && is_string($e->name)) {
             if (!isset($vars[$e->name])) {
-                throw new ConverterSkip(isset($this->broken[$e->name]) ? "uses \$" . $e->name . ", which was not converted" : "a variable that holds no pipeline (\$" . $e->name . ")");
+                throw new ConverterSkip(isset($this->broken[$e->name]) ? $this->brokenUse($e->name) : "a variable that holds no pipeline (\$" . $e->name . ")");
             }
             return $vars[$e->name];
         }
@@ -955,7 +955,7 @@ class Converter
         }
         if ($e instanceof Expr\Variable && is_string($e->name)) {
             if (isset($this->viewVars[$e->name]) && array_key_exists("value", $this->viewVars[$e->name])) return $this->viewVars[$e->name]["value"];
-            throw new ConverterSkip(isset($this->broken[$e->name]) ? "uses \$" . $e->name . ", which was not converted" : "a PHP variable (\$" . $e->name . ")");
+            throw new ConverterSkip(isset($this->broken[$e->name]) ? $this->brokenUse($e->name) : "a PHP variable (\$" . $e->name . ")");
         }
         $param = $this->paramReference($e);
         if ($param !== null) return $param;
@@ -1042,6 +1042,10 @@ class Converter
                         : "a PHP loop in the view: what it repeats is converted once", "content", 4000);
                     $walk($inner);
                     continue;
+                }
+                if ($stmt instanceof Stmt\Expression) {
+                    // a variable changed after it was set ($cols[] = ..., array_push($cols, ...)): its first value is not its value
+                    $this->viewChanged($stmt->expr);
                 }
                 if ($stmt instanceof Stmt\Function_ || $stmt instanceof Stmt\Class_ || $stmt instanceof Stmt\Expression) {
                     // prints nothing itself (a definition, a call, a change to a variable): what uses it is listed
@@ -1372,6 +1376,40 @@ class Converter
         return $class;
     }
 
+    /** Why a variable that was not converted cannot be used */
+    protected function brokenUse($name)
+    {
+        return "uses \$$name, " . (is_string($this->broken[$name]) ? "which " . $this->broken[$name] : "which was not converted");
+    }
+
+    /**
+     * A view variable that PHP code changes in place after it was set (an item added or set, array_push() and the like,
+     * .= or +=): what it holds is no longer known, so what uses it is listed instead of taking its first value
+     */
+    protected function viewChanged($e)
+    {
+        $root = function ($v) {
+            while ($v instanceof Expr\ArrayDimFetch || $v instanceof Expr\PropertyFetch) $v = $v->var;
+            return $v instanceof Expr\Variable && is_string($v->name) ? $v->name : null;
+        };
+        $names = array();
+        if (($e instanceof Expr\Assign || $e instanceof Expr\AssignRef) && !($e->var instanceof Expr\Variable)) {
+            $names[] = $root($e->var);
+        } elseif ($e instanceof Expr\AssignOp || $e instanceof Expr\PreInc || $e instanceof Expr\PostInc || $e instanceof Expr\PreDec || $e instanceof Expr\PostDec) {
+            $names[] = $root($e->var);
+        } elseif ($e instanceof Expr\FuncCall && $e->name instanceof Node\Name && isset($e->args[0]) && $e->args[0] instanceof Node\Arg
+            && in_array(strtolower($e->name->toString()), array("array_push", "array_unshift", "array_splice", "array_pop", "array_shift", "sort", "rsort", "usort", "uasort", "uksort", "ksort", "krsort", "asort", "arsort", "shuffle", "array_walk"), true)) {
+            $names[] = $root($e->args[0]->value);
+        }
+        foreach (array_filter($names) as $name) {
+            // (an empty start is left: "the data starts empty and PHP code fills it later" says more)
+            if (isset($this->viewVars[$name]) && array_key_exists("value", $this->viewVars[$name]) && $this->viewVars[$name]["value"] !== array()) {
+                unset($this->viewVars[$name]);
+                $this->broken[$name] = "PHP code changes after it is set";
+            }
+        }
+    }
+
     /** $name = ... in the view: rows written out, a data store, or a pipeline; anything else is skipped */
     protected function viewAssign($name, $e, $stmt)
     {
@@ -1437,7 +1475,7 @@ class Converter
         if ($e instanceof Expr\Variable && is_string($e->name)) {
             $var = $e->name;
             if (!isset($this->viewVars[$var])) {
-                throw new ConverterSkip(isset($this->broken[$var]) ? "uses \$$var, which was not converted" : "a variable set outside the view (\$$var)");
+                throw new ConverterSkip(isset($this->broken[$var]) ? $this->brokenUse($var) : "a variable set outside the view (\$$var)");
             }
             $held = $this->viewVars[$var];
             if (isset($held["store"])) return $held["store"];
