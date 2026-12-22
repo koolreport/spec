@@ -201,7 +201,7 @@ check("eject laravel: app connections left to Friendship, other sources kept, no
     && strpos($cls, "s3cret") === false && strpos($cls, "root") === false);
 $ctl = $lv["app/Http/Controllers/OrdersReportController.php"];
 check("eject laravel: controller with view and download responses", strpos($ctl, "namespace App\\Http\\Controllers;") !== false && strpos($ctl, "return view(\"reports.orders-report\"") !== false
-    && strpos($ctl, "response()->download(\$path, \"\$name.xlsx\")->deleteFileAfterSend()") !== false && strpos($ctl, "return response(\$report->csv(\$store), 200") !== false);
+    && strpos($ctl, "return response(\$report->excel(\$store), 200") !== false && strpos($ctl, "return response(\$report->csv(\$store), 200") !== false);
 check("eject laravel: Blade renders the report, route given", strpos($lv["resources/views/reports/orders-report.blade.php"], "{!! \$report->render(true) !!}") !== false
     && $lv["routes"] === "Route::get('/reports/orders-report', \\App\\Http\\Controllers\\OrdersReportController::class);");
 foreach ($lv as $name => $code) {
@@ -219,3 +219,15 @@ try {
 } catch (\koolreport\spec\SpecException $e) {
     check("eject: an unknown framework is refused", strpos($e->getMessage(), "laravel") !== false);
 }
+
+// Settings long enough to be written over several lines take one comma, not two, before what is added to them
+$long = array("params" => array("line" => array("type" => "string", "label" => "Product line", "default" => "all", "allowAll" => true, "options" => array("data" => "lines", "value" => "productLine"))),
+    "data" => array("lines" => array("rows" => array(array("productLine" => "Planes", "amount" => 1)))),
+    "layout" => array(array("form" => array("line")), array("widget" => "Table", "data" => "lines", "columns" => array("productLine",
+        "amount" => array("label" => "A label that is long enough", "type" => "number", "decimals" => 2, "prefix" => "$", "suffix" => " per year", "format" => "value * 2")))));
+$tmp = tempnam(sys_get_temp_dir(), "krlv");
+file_put_contents($tmp, Ejector::eject($long, "LongSettings")["LongSettings.view.php"]);
+$o = array();
+exec(escapeshellarg(PHP_BINARY) . " -l " . escapeshellarg($tmp) . " 2>&1", $o, $status);
+check("eject: long settings of an input and a column are valid PHP", $status === 0 && strpos(file_get_contents($tmp), "\"dataStore\" =>") !== false && strpos(file_get_contents($tmp), "\"formatValue\" =>") !== false, implode(" ", $o));
+unlink($tmp);

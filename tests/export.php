@@ -83,8 +83,8 @@ if (class_exists("koolreport\\excel\\ExportHandler") && class_exists("PhpOffice\
 }
 
 foreach (array(
-    array("an unknown format", "layout.0.export", array("pdf"), "layout[0].export[0]", "csv"),
-    array("no data", "layout.0", array("export" => array("csv")), "layout[0].data", "required"),
+    array("an unknown format", "layout.0.export", array("docx"), "layout[0].export[0]", "csv"),
+    array("no data", "layout.0", array("export" => array("csv")), "layout[0].export[0]", "add \"data\""),
     array("an unknown store", "layout.0.data", "nope", "layout[0].data", "must name a data store"),
     array("another key", "layout.0.title", "x", "layout[0].title", "export node"),
 ) as $c) {

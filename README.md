@@ -35,7 +35,7 @@ $report->run()->render();
   into a spec (parsed, never run) and lists what has no spec form, with its file and line (needs nikic/php-parser 5).
 - Drill-down through inputs: click a bar or a row to go a level deeper (`"drill"`, `"when"`, a breadcrumb back up);
   every level is a URL.
-- Export: `{"export": ["csv", "xlsx"], "data": "orders"}` adds download links (CSV free, Excel with KoolReport Pro).
+- Export: `{"export": ["csv", "xlsx"], "data": "orders"}` adds download links (CSV free, Excel with KoolReport Pro); `exports` lists the files the whole report can be downloaded as (PDFs, pictures, workbooks), each like the page or with items of its own.
 - Strict mode (`"strict" => true`) for specs from untrusted authors: registered datasets only, no SQL, no JavaScript.
 - Works with the free core widgets; Pro widgets (chartjs, apexcharts, echarts, datagrid, pivot, ...) when installed.
 - Tests: `php tests/run.php path/to/vendor/autoload.php`.

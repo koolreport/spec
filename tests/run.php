@@ -159,6 +159,9 @@ require __DIR__ . "/drill.php";
 
 // Export: links, CSV, Excel, only what the page offers, ejected.
 require __DIR__ . "/export.php";
+require __DIR__ . "/print.php";
+require __DIR__ . "/excel.php";
+require __DIR__ . "/files.php";
 
 // The inputs as JSON Schema, for assistants.
 require __DIR__ . "/inputs.php";
