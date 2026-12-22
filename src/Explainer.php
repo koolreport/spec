@@ -92,18 +92,59 @@ class Explainer
         }
         $sections[] = array("Data", $stores);
 
-        $shown = array();
-        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $node) {
-            $isRow = is_array($node) && isset($node["row"]) && is_array($node["row"]);
-            $shown[] = array("text" => ($isRow ? "Side by side:" : $this->describeNode($node))
-                . (is_array($node) && isset($node["when"]) ? $this->describeWhen($node["when"]) : "") . static::idText($node),
-                "note" => is_array($node) && isset($node["note"]) ? $node["note"] : null);
-            foreach ($isRow ? $node["row"] : array() as $child) {
-                $shown[] = array("text" => $this->describeNode($child) . (is_array($child) && isset($child["when"]) ? $this->describeWhen($child["when"]) : "") . static::idText($child),
-                    "note" => is_array($child) && isset($child["note"]) ? $child["note"] : null, "indent" => true);
+        $lines = function ($layout) {
+            $shown = array();
+            foreach (is_array($layout) ? $layout : array() as $node) {
+                $isRow = is_array($node) && isset($node["row"]) && is_array($node["row"]);
+                $shown[] = array("text" => ($isRow ? "Side by side:" : $this->describeNode($node))
+                    . (is_array($node) && isset($node["when"]) ? $this->describeWhen($node["when"]) : "") . static::paperText($node) . static::idText($node),
+                    "note" => is_array($node) && isset($node["note"]) ? $node["note"] : null);
+                foreach ($isRow ? $node["row"] : array() as $child) {
+                    $shown[] = array("text" => $this->describeNode($child) . (is_array($child) && isset($child["when"]) ? $this->describeWhen($child["when"]) : "") . static::paperText($child) . static::idText($child),
+                        "note" => is_array($child) && isset($child["note"]) ? $child["note"] : null, "indent" => true);
+                }
             }
+            return $shown;
+        };
+        $sections[] = array("Shown", $lines(isset($spec["layout"]) ? $spec["layout"] : null));
+        foreach (Exports::all($spec) as $name => $export) {
+            $title = "Export " . (isset($export["title"]) ? "\u{201C}" . $export["title"] . "\u{201D}, " : "") . "$name (" . (isset($export["type"], Vocabulary::EXPORT_TYPES[$export["type"]]) ? Vocabulary::EXPORT_TYPES[$export["type"]] : "?") . ")";
+            if (Exports::onPaper($export)) {
+                $paper = PrintMode::paper($export);
+                $text = ($export["type"] === "pdf" ? "" : "as wide as ") . $paper["paper"] . " " . $paper["orientation"] . ", margin " . $paper["margin"] . " mm";
+                foreach (array("header", "footer") as $key) {
+                    $text .= $paper[$key] === null ? "" : ", $key \u{201C}" . $this->placeholders($paper[$key]) . "\u{201D}";
+                }
+                $own = isset($export["layout"]);
+                $sections[] = array($title, array_merge(array(array("text" => $text . ($own ? ". Its own items, not the page\u{2019}s:" : ". It shows what the page does"))), $own ? $lines($export["layout"]) : array()));
+                continue;
+            }
+            if (Exports::isData($export)) {
+                $columns = Exports::columns($export);
+                $between = array(";" => ", separated by semicolons", "\t" => ", separated by tabs", "|" => ", separated by |");
+                $sections[] = array($title, array(array("text" => "the rows of " . (isset($export["data"]) ? $export["data"] : "?") . ": "
+                    . ($columns === null ? "the columns it is shown with" : implode(", ", array_map(function ($key, $label) {
+                        return (string)$key === $label ? $label : "$key (\u{201C}$label\u{201D})";
+                    }, array_keys($columns), $columns)))
+                    . (isset($export["delimiter"], $between[$export["delimiter"]]) ? $between[$export["delimiter"]] : "")
+                    . (isset($export["header"]) && !$export["header"] ? ", without column names" : ""))));
+                continue;
+            }
+            $charts = isset($export["type"]) && $export["type"] === "xlsx" ? "with its charts" : "without charts";
+            if (!isset($export["sheets"])) {
+                $sections[] = array($title, array(array("text" => "a sheet per table of the page, $charts")));
+                continue;
+            }
+            $sheets = array();
+            foreach ($export["sheets"] as $sheet) {
+                $sheets[] = array("text" => "The sheet **" . $sheet["name"] . "**:" . ($sheet["blocks"] ? "" : " nothing yet, so it is left out") . static::idText($sheet));
+                foreach ($sheet["blocks"] as $block) {
+                    $sheets[] = array("text" => $this->describeBlock($block) . (isset($block["when"]) ? $this->describeWhen($block["when"]) : "") . static::idText($block),
+                        "note" => isset($block["note"]) ? $block["note"] : null, "indent" => true);
+                }
+            }
+            $sections[] = array($title, $sheets);
         }
-        $sections[] = array("Shown", $shown);
 
         $terms = array();
         foreach (isset($about["definitions"]) && is_array($about["definitions"]) ? $about["definitions"] : array() as $term => $meaning) {
@@ -450,6 +491,19 @@ class Explainer
     }
 
     /**
+     * How a node behaves on paper: ", on a new page when printed", ", on the screen only"
+     */
+    protected static function paperText($node)
+    {
+        if (!is_array($node)) {
+            return "";
+        }
+        $only = array("screen" => ", on the screen only", "print" => ", on paper only");
+        return (isset($node["only"]) && is_string($node["only"]) && isset($only[$node["only"]]) ? $only[$node["only"]] : "")
+            . (!empty($node["pageBreak"]) ? ", on a new page when printed" : "");
+    }
+
+    /**
      * One layout node, as a sentence
      *
      * @internal Not part of the stable API: it may change in a 1.x release
@@ -460,8 +514,15 @@ class Explainer
             return "(invalid)";
         }
         if (isset($node["export"])) {
-            $names = Registry::$exportFormats;
-            return "links to download " . implode(", ", (array)(isset($node["data"]) ? $node["data"] : array())) . " as "
+            $names = Vocabulary::EXPORT_FORMATS;
+            if (!isset($node["data"])) {
+                return (count((array)$node["export"]) > 1 ? "links" : "a link") . " to download " . implode(", ", array_map(function ($name) {
+                    $export = isset($this->spec["exports"][$name]) ? $this->spec["exports"][$name] : array();
+                    return isset($export["title"]) ? "\u{201C}" . $export["title"] . "\u{201D} ($name)" : $name;
+                }, (array)$node["export"])) . ", with the inputs chosen";
+            }
+            return (count((array)$node["export"]) * count((array)$node["data"]) > 1 ? "links" : "a link") . " to download "
+                . implode(", ", (array)$node["data"]) . " as "
                 . implode(" or ", array_map(function ($f) use ($names) { return isset($names[$f]) ? $names[$f] : $f; }, (array)$node["export"]))
                 . ", with the inputs chosen";
         }
@@ -511,6 +572,31 @@ class Explainer
             }
         }
         return $text;
+    }
+
+    /**
+     * One block of an Excel sheet, as a sentence
+     */
+    protected function describeBlock($block)
+    {
+        $places = array("right" => ", to the right of the one before", "under" => ", under the one before");
+        $place = isset($block["place"], $places[$block["place"]]) ? $places[$block["place"]] : "";
+        if (isset($block["inputs"])) {
+            return "the values chosen for " . implode(", ", array_map(array($this, "inputName"), $block["inputs"])) . $place;
+        }
+        if (isset($block["figures"])) {
+            return "the figures " . implode(", ", array_map(function ($f) {
+                return isset($f["title"]) ? $this->placeholders($f["title"]) : (string)$f["value"];
+            }, $block["figures"])) . $place;
+        }
+        $text = $this->describeNode($block);
+        if (isset($block["limit"])) {
+            $text .= ", the first " . $block["limit"] . " rows";
+        }
+        foreach (isset($block["sorting"]) ? $block["sorting"] : array() as $column => $direction) {
+            $text .= ", by $column " . ($direction === "desc" ? "from high to low" : "from low to high");
+        }
+        return $text . $place;
     }
 
     /**

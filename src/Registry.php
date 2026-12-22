@@ -387,23 +387,24 @@ class Registry
      * node may not name a param its row's "when" names, so nothing is lost). Rows themselves are left out: they
      * show nothing but their nodes.
      *
-     * @param mixed $layout The spec's "layout"
+     * @param mixed  $layout The spec's "layout" (or an export's)
+     * @param string $path   Where it is in the spec
      *
      * @return array path ("layout[1]", "layout[2].row[0]") => node
      */
-    public static function layoutNodes($layout)
+    public static function layoutNodes($layout, $path = "layout")
     {
         $nodes = array();
         foreach (is_array($layout) ? $layout : array() as $i => $node) {
             if (!is_array($node) || !isset($node["row"]) || !is_array($node["row"])) {
-                $nodes["layout[$i]"] = $node;
+                $nodes["{$path}[$i]"] = $node;
                 continue;
             }
             foreach ($node["row"] as $j => $child) {
                 if (is_array($child) && isset($node["when"]) && is_array($node["when"])) {
                     $child["when"] = $node["when"] + (isset($child["when"]) && is_array($child["when"]) ? $child["when"] : array());
                 }
-                $nodes["layout[$i].row[$j]"] = $child;
+                $nodes["{$path}[$i].row[$j]"] = $child;
             }
         }
         return $nodes;
@@ -457,7 +458,7 @@ class Registry
         if (!is_array($spec)) {
             return $spec;
         }
-        foreach (array("about", "params", "data", "layout") as $part) {
+        foreach (array("about", "params", "data", "layout", "exports") as $part) {
             if (!isset($spec[$part]) || !is_array($spec[$part])) {
                 continue;
             }
@@ -478,6 +479,8 @@ class Registry
                     }
                 } elseif ($part === "data") {
                     $item = static::storeWithoutEditorKeys($item);
+                } elseif ($part === "exports") {
+                    $item = static::exportWithoutEditorKeys($item);
                 } else {
                     $item = static::nodeWithoutEditorKeys($item);
                 }
@@ -513,6 +516,35 @@ class Registry
             }
         }
         return $store;
+    }
+
+    protected static function exportWithoutEditorKeys($export)
+    {
+        $export = static::dropEditorKeys($export);
+        if (isset($export["layout"]) && is_array($export["layout"])) {
+            $export["layout"] = array_map(function ($node) { return static::nodeWithoutEditorKeys($node); }, $export["layout"]);
+        }
+        if (isset($export["columns"]) && is_array($export["columns"])) {   // of a CSV: key => {"label"}
+            $export["columns"] = array_map(function ($settings) { return static::dropEditorKeys($settings); }, $export["columns"]);
+        }
+        foreach (isset($export["sheets"]) && is_array($export["sheets"]) ? $export["sheets"] : array() as $i => $sheet) {
+            $sheet = static::dropEditorKeys($sheet);
+            foreach (is_array($sheet) && isset($sheet["blocks"]) && is_array($sheet["blocks"]) ? $sheet["blocks"] : array() as $j => $block) {
+                $sheet["blocks"][$j] = static::nodeWithoutEditorKeys($block);
+                if (is_array($block) && isset($block["header"])) {
+                    $sheet["blocks"][$j]["header"] = static::dropEditorKeys($block["header"]);
+                }
+                foreach (is_array($block) && isset($block["figures"]) && is_array($block["figures"]) ? $block["figures"] : array() as $k => $figure) {
+                    $figure = static::dropEditorKeys($figure);
+                    if (is_array($figure) && isset($figure["format"])) {
+                        $figure["format"] = static::dropEditorKeys($figure["format"]);
+                    }
+                    $sheet["blocks"][$j]["figures"][$k] = $figure;
+                }
+            }
+            $export["sheets"][$i] = $sheet;
+        }
+        return $export;
     }
 
     protected static function nodeWithoutEditorKeys($node)

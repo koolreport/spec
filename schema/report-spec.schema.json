@@ -319,6 +319,377 @@
         "$ref": "#/$defs/node"
       },
       "x-doc": "list of nodes, rendered in order (below)"
+    },
+    "exports": {
+      "title": "Exports",
+      "description": "The files the report can be downloaded as, by name: PDFs, pictures, workbooks and data files. An export node links to them. The PDF engine is set in PHP",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "title": "PDF",
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "title": "File type",
+                "description": "A PDF",
+                "enum": [
+                  "pdf"
+                ],
+                "x-labels": {
+                  "pdf": "PDF"
+                }
+              },
+              "title": {
+                "title": "Name",
+                "description": "What it is called in its download link and file name, e.g. \"For the board\"",
+                "type": "string",
+                "maxLength": 100
+              },
+              "paper": {
+                "title": "Paper",
+                "description": "The paper size; A4 when not given",
+                "enum": [
+                  "A3",
+                  "A4",
+                  "A5",
+                  "Letter",
+                  "Legal"
+                ]
+              },
+              "orientation": {
+                "title": "Orientation",
+                "description": "Portrait when not given",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              },
+              "margin": {
+                "title": "Margin",
+                "description": "The space around each page, in cm, mm or in, e.g. \"1.5cm\"; 1cm when not given",
+                "type": "string",
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?(cm|mm|in)$"
+              },
+              "header": {
+                "title": "Header",
+                "description": "A line at the top of every page; {page}, {pages}, {date} and {param} are replaced",
+                "type": "string"
+              },
+              "footer": {
+                "title": "Footer",
+                "description": "A line at the bottom of every page, e.g. \"Page {page} of {pages}\"; {page}, {pages}, {date} and {param} are replaced",
+                "type": "string"
+              },
+              "layout": {
+                "title": "Layout",
+                "description": "What the PDF shows, when it is not to follow the page: headings, texts, widgets and rows, as in the page's layout. No forms, download links or breadcrumbs",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/node"
+                }
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "x-example": "`{\"type\": \"pdf\", \"orientation\": \"landscape\", \"footer\": \"Page {page} of {pages}\"}`"
+          },
+          {
+            "title": "Picture",
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "title": "File type",
+                "description": "A picture of the report, as one long page",
+                "enum": [
+                  "png",
+                  "jpg"
+                ],
+                "x-labels": {
+                  "png": "PNG image",
+                  "jpg": "JPG image"
+                }
+              },
+              "title": {
+                "title": "Name",
+                "description": "What it is called in its download link and file name, e.g. \"For the board\"",
+                "type": "string",
+                "maxLength": 100
+              },
+              "paper": {
+                "title": "Width",
+                "description": "The paper the picture is as wide as; A4 when not given",
+                "enum": [
+                  "A3",
+                  "A4",
+                  "A5",
+                  "Letter",
+                  "Legal"
+                ]
+              },
+              "orientation": {
+                "title": "Orientation",
+                "description": "Landscape for a wider picture; portrait when not given",
+                "enum": [
+                  "portrait",
+                  "landscape"
+                ]
+              },
+              "margin": {
+                "title": "Margin",
+                "description": "The space around the picture, in cm, mm or in, e.g. \"1.5cm\"; 1cm when not given",
+                "type": "string",
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,2})?(cm|mm|in)$"
+              },
+              "layout": {
+                "title": "Layout",
+                "description": "What the picture shows, when it is not to follow the page: headings, texts, widgets and rows, as in the page's layout. No forms, download links or breadcrumbs",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/node"
+                }
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "x-example": "`{\"type\": \"jpg\", \"title\": \"For the website\"}`"
+          },
+          {
+            "title": "Workbook",
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "title": "File type",
+                "description": "A workbook; ods and xls have no charts",
+                "enum": [
+                  "xlsx",
+                  "ods",
+                  "xls"
+                ],
+                "x-labels": {
+                  "xlsx": "Excel",
+                  "ods": "OpenDocument",
+                  "xls": "Excel 97-2003"
+                }
+              },
+              "title": {
+                "title": "Name",
+                "description": "What it is called in its download link and file name, e.g. \"For the board\"",
+                "type": "string",
+                "maxLength": 100
+              },
+              "sheets": {
+                "title": "Sheets",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "blocks"
+                  ],
+                  "properties": {
+                    "name": {
+                      "title": "Name",
+                      "description": "The sheet's tab: at most 31 characters, none of \\ / ? * : [ ]",
+                      "type": "string",
+                      "pattern": "^[^\\\\/?*:\\[\\]\\x00-\\x1F]{1,31}$"
+                    },
+                    "blocks": {
+                      "title": "Blocks",
+                      "description": "What is on the sheet, in order. A sheet that shows nothing is left out of the file",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/excelBlock"
+                      }
+                    },
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    }
+                  },
+                  "patternProperties": {
+                    "^x-": {
+                      "description": "Data for editors and other tools; the runtime ignores it"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "description": "The sheets, in the order of their tabs, when the workbook is not to follow the page"
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "x-example": "`{\"type\": \"xlsx\", \"sheets\": [{\"name\": \"Sales\", \"blocks\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]}`"
+          },
+          {
+            "title": "CSV",
+            "type": "object",
+            "required": [
+              "type",
+              "data"
+            ],
+            "properties": {
+              "type": {
+                "title": "File type",
+                "description": "The rows of a data store as text, for spreadsheets and other programs",
+                "enum": [
+                  "csv"
+                ],
+                "x-labels": {
+                  "csv": "CSV"
+                }
+              },
+              "title": {
+                "title": "Name",
+                "description": "What it is called in its download link and file name, e.g. \"For the board\"",
+                "type": "string",
+                "maxLength": 100
+              },
+              "data": {
+                "title": "Data",
+                "description": "The data store: its rows are the file",
+                "type": "string"
+              },
+              "columns": {
+                "title": "Columns",
+                "description": "The columns, in this order; those the page shows the data with when not given. A label is the column's name in the first line",
+                "oneOf": [
+                  {
+                    "title": "Columns",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "title": "Label",
+                          "description": "The column's name in the first line",
+                          "type": "string"
+                        }
+                      },
+                      "patternProperties": {
+                        "^x-": {
+                          "description": "Data for editors and other tools; the runtime ignores it"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              },
+              "delimiter": {
+                "title": "Separator",
+                "description": "What is between two values; a comma when not given",
+                "enum": [
+                  ",",
+                  ";",
+                  "\t",
+                  "|"
+                ],
+                "x-labels": {
+                  ",": "Comma",
+                  ";": "Semicolon",
+                  "\t": "Tab",
+                  "|": "Bar"
+                }
+              },
+              "header": {
+                "title": "Column names in the first line",
+                "description": "True when not given",
+                "type": "boolean"
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "x-example": "`{\"type\": \"csv\", \"data\": \"orders\", \"columns\": [\"month\", \"amount\"], \"delimiter\": \";\", \"header\": false}`"
+          },
+          {
+            "title": "JSON",
+            "type": "object",
+            "required": [
+              "type",
+              "data"
+            ],
+            "properties": {
+              "type": {
+                "title": "File type",
+                "description": "The rows of a data store as a list of objects, for other programs",
+                "enum": [
+                  "json"
+                ],
+                "x-labels": {
+                  "json": "JSON"
+                }
+              },
+              "title": {
+                "title": "Name",
+                "description": "What it is called in its download link and file name, e.g. \"For the board\"",
+                "type": "string",
+                "maxLength": 100
+              },
+              "data": {
+                "title": "Data",
+                "description": "The data store: its rows are the file",
+                "type": "string"
+              },
+              "columns": {
+                "title": "Columns",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The columns, in this order; those the page shows the data with when not given"
+              }
+            },
+            "patternProperties": {
+              "^x-": {
+                "description": "Data for editors and other tools; the runtime ignores it"
+              }
+            },
+            "additionalProperties": false,
+            "x-example": "`{\"type\": \"json\", \"data\": \"orders\"}`"
+          }
+        ]
+      },
+      "x-doc": "the files the report can be downloaded as: PDFs, pictures, workbooks and data files, by name (see Export)"
     }
   },
   "patternProperties": {
@@ -1289,6 +1660,12 @@
             },
             "span": {
               "$ref": "#/$defs/span"
+            },
+            "pageBreak": {
+              "$ref": "#/$defs/pageBreak"
+            },
+            "only": {
+              "$ref": "#/$defs/only"
             }
           },
           "patternProperties": {
@@ -1323,6 +1700,12 @@
             },
             "span": {
               "$ref": "#/$defs/span"
+            },
+            "pageBreak": {
+              "$ref": "#/$defs/pageBreak"
+            },
+            "only": {
+              "$ref": "#/$defs/only"
             }
           },
           "patternProperties": {
@@ -1455,6 +1838,12 @@
             },
             "span": {
               "$ref": "#/$defs/span"
+            },
+            "pageBreak": {
+              "$ref": "#/$defs/pageBreak"
+            },
+            "only": {
+              "$ref": "#/$defs/only"
             }
           },
           "patternProperties": {
@@ -1488,6 +1877,12 @@
             },
             "span": {
               "$ref": "#/$defs/span"
+            },
+            "pageBreak": {
+              "$ref": "#/$defs/pageBreak"
+            },
+            "only": {
+              "$ref": "#/$defs/only"
             }
           },
           "patternProperties": {
@@ -1543,29 +1938,25 @@
         {
           "type": "object",
           "required": [
-            "export",
-            "data"
+            "export"
           ],
           "properties": {
             "export": {
-              "title": "Download formats",
+              "title": "Downloads",
               "type": "array",
               "items": {
-                "enum": [
-                  "csv",
-                  "xlsx"
-                ],
+                "type": "string",
                 "x-labels": {
                   "csv": "CSV",
                   "xlsx": "Excel"
                 }
               },
               "minItems": 1,
-              "description": "Download formats: csv (built in), xlsx (KoolReport Pro koolreport/excel)"
+              "description": "With \"data\", the formats of its download: csv (built in), xlsx (KoolReport Pro koolreport/excel). Without \"data\", names of \"exports\": the PDFs, pictures and workbooks to offer"
             },
             "data": {
               "title": "Data stores",
-              "description": "The data store, or stores, to download",
+              "description": "The data store, or stores, to download; leave it out to offer files of \"exports\"",
               "oneOf": [
                 {
                   "type": "string"
@@ -1605,7 +1996,7 @@
             }
           },
           "additionalProperties": false,
-          "x-example": "`{\"export\": [\"csv\", \"xlsx\"], \"data\": \"orders\", \"label\": \"Download\"}`: download links (see Export)"
+          "x-example": "`{\"export\": [\"csv\", \"xlsx\"], \"data\": \"orders\", \"label\": \"Download\"}`: download links for data; `{\"export\": [\"pdf-1\", \"excel-1\"]}`: for files of `exports` (see Export)"
         },
         {
           "type": "object",
@@ -1632,6 +2023,12 @@
             },
             "id": {
               "$ref": "#/$defs/id"
+            },
+            "pageBreak": {
+              "$ref": "#/$defs/pageBreak"
+            },
+            "only": {
+              "$ref": "#/$defs/only"
             }
           },
           "patternProperties": {
@@ -1677,6 +2074,658 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 12
+    },
+    "pageBreak": {
+      "title": "Start on a new page",
+      "description": "On paper (PDF), this item starts a new page; no effect on the screen. Not for a node inside a row: put it on the row",
+      "type": "boolean"
+    },
+    "only": {
+      "title": "Show on",
+      "description": "Shown only on the \"screen\" or only in \"print\" (PDF); both when not given. Forms, download links and breadcrumbs are never printed",
+      "enum": [
+        "screen",
+        "print"
+      ]
+    },
+    "excelPlace": {
+      "title": "Place",
+      "description": "Where the block goes: \"right\" of the block before it, \"under\" it, or, when not given, below everything above it. Cells are worked out from the rows there are when the file is made, so blocks never cover each other",
+      "enum": [
+        "right",
+        "under"
+      ]
+    },
+    "excelColumn": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "description": "The column's header",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "description": "number, string, date, datetime, time; the data's own when not given",
+          "type": "string"
+        },
+        "decimals": {
+          "title": "Decimals",
+          "description": "Digits after the point",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "prefix": {
+          "title": "Before",
+          "description": "A text before the number, e.g. $",
+          "type": "string"
+        },
+        "suffix": {
+          "title": "After",
+          "description": "A text after the number, e.g. %",
+          "type": "string"
+        },
+        "thousandSep": {
+          "title": "Thousands separator",
+          "description": "\"\" for none; else the reader's own",
+          "type": "string"
+        },
+        "displayFormat": {
+          "title": "Date format",
+          "description": "A PHP date format, e.g. d/m/Y",
+          "type": "string"
+        },
+        "excelFormatCode": {
+          "title": "Excel number format",
+          "description": "An Excel format code, e.g. #,##0.00; instead of the settings above",
+          "type": "string"
+        },
+        "footer": {
+          "title": "Total",
+          "description": "Shown under the column, with \"showFooter\"",
+          "enum": [
+            "count",
+            "sum",
+            "avg",
+            "min",
+            "max",
+            "mode"
+          ]
+        },
+        "footerText": {
+          "title": "Total text",
+          "description": "A text with @value in it; the total is then a text, not a number",
+          "type": "string"
+        },
+        "width": {
+          "title": "Width",
+          "description": "In characters; as wide as what is in it when not given",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 255
+        }
+      },
+      "patternProperties": {
+        "^x-": {
+          "description": "Data for editors and other tools; the runtime ignores it"
+        }
+      },
+      "additionalProperties": false
+    },
+    "excelBlock": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "title": "Text",
+              "description": "A line of text; {param} is replaced by the param's value",
+              "type": "string"
+            },
+            "bold": {
+              "title": "Bold",
+              "description": "Bold text",
+              "type": "boolean"
+            },
+            "size": {
+              "title": "Size",
+              "description": "The font size in points; 11 when not given",
+              "type": "integer",
+              "minimum": 6,
+              "maximum": 72
+            },
+            "color": {
+              "title": "Color",
+              "description": "The text's color, e.g. #1F4E79",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            "width": {
+              "title": "Width",
+              "description": "In columns; 8 when not given",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"text\": \"Sales of {year}\", \"bold\": true, \"size\": 16}`",
+          "x-kind": "text"
+        },
+        {
+          "type": "object",
+          "required": [
+            "inputs"
+          ],
+          "properties": {
+            "inputs": {
+              "title": "Inputs",
+              "description": "Params to list with the values chosen",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"inputs\": [\"year\", \"region\"]}`",
+          "x-kind": "inputs"
+        },
+        {
+          "type": "object",
+          "required": [
+            "figures"
+          ],
+          "properties": {
+            "figures": {
+              "title": "Figures",
+              "description": "One line each: a name and a number, compared to another one when \"baseValue\" is given",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "value"
+                ],
+                "properties": {
+                  "title": {
+                    "title": "Name",
+                    "description": "What the number is; {param} is replaced",
+                    "type": "string"
+                  },
+                  "data": {
+                    "title": "Data store",
+                    "description": "The data store shown",
+                    "type": "string"
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "A number, or a column of the data store (its first row is shown)",
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "baseValue": {
+                    "title": "Compared to",
+                    "description": "A number or a column, like \"value\"",
+                    "type": [
+                      "number",
+                      "string"
+                    ]
+                  },
+                  "format": {
+                    "title": "Number format",
+                    "description": "{\"decimals\", \"prefix\", \"suffix\", \"thousandSep\", \"excelFormatCode\"}",
+                    "type": "object",
+                    "properties": {
+                      "decimals": {
+                        "title": "Decimals",
+                        "description": "Digits after the point",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10
+                      },
+                      "prefix": {
+                        "title": "Before",
+                        "description": "A text before the number, e.g. $",
+                        "type": "string"
+                      },
+                      "suffix": {
+                        "title": "After",
+                        "description": "A text after the number, e.g. %",
+                        "type": "string"
+                      },
+                      "thousandSep": {
+                        "title": "Thousands separator",
+                        "description": "\"\" for none; else the reader's own",
+                        "type": "string"
+                      },
+                      "excelFormatCode": {
+                        "title": "Excel number format",
+                        "description": "An Excel format code, e.g. #,##0.00; instead of the settings above",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "patternProperties": {
+                      "^x-": {
+                        "description": "Data for editors and other tools; the runtime ignores it"
+                      }
+                    }
+                  },
+                  "when": {
+                    "$ref": "#/$defs/when"
+                  }
+                },
+                "patternProperties": {
+                  "^x-": {
+                    "description": "Data for editors and other tools; the runtime ignores it"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"figures\": [{\"title\": \"Revenue\", \"data\": \"totals\", \"value\": \"amount\"}]}`",
+          "x-kind": "figures"
+        },
+        {
+          "type": "object",
+          "required": [
+            "widget",
+            "data"
+          ],
+          "properties": {
+            "widget": {
+              "title": "Widget",
+              "enum": [
+                "Table"
+              ],
+              "description": "Rows of data as cells"
+            },
+            "data": {
+              "title": "Data store",
+              "description": "The data store shown",
+              "type": "string"
+            },
+            "columns": {
+              "title": "Columns",
+              "description": "Column names, or column => settings; every column of the data when not given",
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/excelColumn"
+                  }
+                }
+              ]
+            },
+            "sorting": {
+              "title": "Order",
+              "description": "column => asc or desc; the data's own order when not given",
+              "type": "object",
+              "additionalProperties": {
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              }
+            },
+            "limit": {
+              "title": "First rows",
+              "description": "Only this many rows, after \"sorting\"",
+              "type": "integer",
+              "minimum": 1
+            },
+            "showFooter": {
+              "title": "Total row",
+              "description": "A row under the table with each column's \"footer\"",
+              "type": "boolean"
+            },
+            "header": {
+              "title": "Header style",
+              "type": "object",
+              "properties": {
+                "bold": {
+                  "title": "Bold",
+                  "description": "Bold headers",
+                  "type": "boolean"
+                },
+                "color": {
+                  "title": "Color",
+                  "type": "string",
+                  "pattern": "^#[0-9A-Fa-f]{6}$",
+                  "description": "The text's color, e.g. #FFFFFF"
+                },
+                "background": {
+                  "title": "Background",
+                  "type": "string",
+                  "pattern": "^#[0-9A-Fa-f]{6}$",
+                  "description": "The cells' color, e.g. #1F4E79"
+                }
+              },
+              "additionalProperties": false,
+              "patternProperties": {
+                "^x-": {
+                  "description": "Data for editors and other tools; the runtime ignores it"
+                }
+              },
+              "description": "How the row of headers looks"
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"widget\": \"Table\", \"data\": \"orders\", \"columns\": {\"amount\": {\"prefix\": \"$\", \"footer\": \"sum\"}}, \"showFooter\": true}`",
+          "x-kind": "table"
+        },
+        {
+          "type": "object",
+          "required": [
+            "widget",
+            "data"
+          ],
+          "properties": {
+            "widget": {
+              "title": "Widget",
+              "enum": [
+                "PivotTable",
+                "PivotMatrix"
+              ],
+              "description": "What a \"pivot\" step made"
+            },
+            "data": {
+              "title": "Data store",
+              "description": "The data store shown",
+              "type": "string"
+            },
+            "rowDimension": {
+              "title": "Row dimension",
+              "description": "The pivot's rows; \"row\" when not given"
+            },
+            "columnDimension": {
+              "title": "Column dimension",
+              "description": "The pivot's columns; \"column\" when not given"
+            },
+            "measures": {
+              "title": "Measures",
+              "description": "The measures shown, e.g. [\"amount - sum\"]"
+            },
+            "rowSort": {
+              "title": "Row order",
+              "description": "As in the PivotTable widget"
+            },
+            "columnSort": {
+              "title": "Column order",
+              "description": "As in the PivotTable widget"
+            },
+            "headerMap": {
+              "title": "Names",
+              "description": "A text => the text shown instead"
+            },
+            "totalName": {
+              "title": "Total name",
+              "description": "The text of totals"
+            },
+            "grandTotalName": {
+              "title": "Grand total name",
+              "description": "The text of the grand total"
+            },
+            "showDataHeaders": {
+              "title": "Measure names",
+              "description": "Show the measures' names over their columns",
+              "type": "boolean"
+            },
+            "hideGrandTotalRow": {
+              "title": "Hide the grand total row",
+              "description": "Hide the grand total row",
+              "type": "boolean"
+            },
+            "hideGrandTotalColumn": {
+              "title": "Hide the grand total column",
+              "description": "Hide the grand total column",
+              "type": "boolean"
+            },
+            "hideSubTotalRows": {
+              "title": "Hide subtotal rows",
+              "description": "Hide subtotal rows",
+              "type": "boolean"
+            },
+            "hideSubTotalColumns": {
+              "title": "Hide subtotal columns",
+              "description": "Hide subtotal columns",
+              "type": "boolean"
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"widget\": \"PivotTable\", \"data\": \"salesByRegion\", \"hideGrandTotalColumn\": true}`",
+          "x-kind": "pivot"
+        },
+        {
+          "type": "object",
+          "required": [
+            "widget",
+            "data"
+          ],
+          "properties": {
+            "widget": {
+              "title": "Chart",
+              "enum": [
+                "ColumnChart",
+                "BarChart",
+                "LineChart",
+                "AreaChart",
+                "PieChart",
+                "DonutChart",
+                "RadarChart"
+              ],
+              "description": "An Excel chart, to be edited in Excel like any other"
+            },
+            "data": {
+              "title": "Data store",
+              "description": "The data store shown",
+              "type": "string"
+            },
+            "columns": {
+              "title": "Columns",
+              "description": "Column names, or column => settings; every column of the data when not given",
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/excelColumn"
+                  }
+                }
+              ]
+            },
+            "title": {
+              "title": "Title",
+              "description": "{param} is replaced by the param's value",
+              "type": "string"
+            },
+            "xAxisTitle": {
+              "title": "Title of the x axis",
+              "description": "Under the axis",
+              "type": "string"
+            },
+            "yAxisTitle": {
+              "title": "Title of the y axis",
+              "description": "Beside the axis",
+              "type": "string"
+            },
+            "stacked": {
+              "title": "Stacked",
+              "description": "The values on top of each other",
+              "type": "boolean"
+            },
+            "legend": {
+              "title": "Legend",
+              "description": "Where the legend is; right when not given",
+              "enum": [
+                "right",
+                "left",
+                "top",
+                "bottom"
+              ]
+            },
+            "showValues": {
+              "title": "Values",
+              "description": "Write each value on the chart",
+              "type": "boolean"
+            },
+            "width": {
+              "title": "Width",
+              "description": "In columns; 10 when not given",
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 50
+            },
+            "height": {
+              "title": "Height",
+              "description": "In rows; 19 when not given",
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 100
+            },
+            "place": {
+              "$ref": "#/$defs/excelPlace"
+            },
+            "when": {
+              "$ref": "#/$defs/when"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "note": {
+              "title": "Note",
+              "description": "Why this is here, for people reading the spec; shown by the explanation",
+              "type": "string"
+            }
+          },
+          "patternProperties": {
+            "^x-": {
+              "description": "Data for editors and other tools; the runtime ignores it"
+            }
+          },
+          "additionalProperties": false,
+          "x-example": "`{\"widget\": \"ColumnChart\", \"data\": \"months\", \"columns\": [\"month\", \"amount\"], \"title\": \"By month\", \"place\": \"right\"}`",
+          "x-kind": "chart"
+        }
+      ]
     }
   }
 }

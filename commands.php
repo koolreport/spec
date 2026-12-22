@@ -63,8 +63,8 @@ return array(
         "cli" => "Prints the spec as JSON; notes go to stderr. Hand-written KoolReport PHP has no spec block and is refused (convert it instead).",
     ),
     "convert" => array(
-        "usage" => "{name} convert <ReportName.php> [ReportName.view.php]",
-        "summary" => "Convert a KoolReport report written in PHP (its class and view) into a spec: data sources by name, queries, processes, params and inputs, widgets and the page layout. The PHP is parsed, never run. What has no spec form (PHP logic in the view, loops, conditions, functions with more than a value) is listed with its file, line and code, as not converted. Needs nikic/php-parser 5 (PHP 7.4+).",
+        "usage" => "{name} convert <ReportName.php> [ReportName.view.php] [ReportNamePdf.view.php] [ReportNameExcel.view.php] [export.php]",
+        "summary" => "Convert a KoolReport report written in PHP (its class and view) into a spec: data sources by name, queries, processes, params and inputs, widgets and the page layout. Given with them, the views it exports become the spec's \"exports\", and the script that exports it gives the paper and the download links. The PHP is parsed, never run. What has no spec form (PHP logic in the view, loops, conditions, functions with more than a value) is listed with its file, line and code, as not converted. Needs nikic/php-parser 5 (PHP 7.4+).",
         "cli" => "Prints the spec as JSON; the list of what was not converted goes to stderr. Data source settings are not copied: the spec names the sources, give their settings in PHP as for any spec.",
         "tool" => array(
             "note" => "Read the not-converted list: translate what the spec can express (a loop over values may become one widget per value or a grouped store; a condition may become a param-driven filter), tell the person what it cannot, then call koolreport_spec_check. The spec's data sources keep the report's names: the project's dataSources setting must define them.",
@@ -72,7 +72,7 @@ return array(
                 "type" => "object",
                 "properties" => array(
                     "files" => array("type" => "object", "additionalProperties" => array("type" => "string"),
-                        "description" => "File name => PHP code: the report class (ReportName.php), and its view (ReportName.view.php) when there is one"),
+                        "description" => "File name => PHP code: the report class (ReportName.php), its view (ReportName.view.php) when there is one, and the PDF's and Excel's views and the script that exports them"),
                 ),
                 "required" => array("files"),
             ),

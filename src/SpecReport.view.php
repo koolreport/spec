@@ -66,7 +66,7 @@ $show = function ($node) use ($params) {
     }
 };
 foreach ($spec["layout"] as $node) {
-    if (!$this->visible($node)) {
+    if (!$this->visible($node) || (isset($node["only"]) && $node["only"] === "print")) {
         continue;
     }
     // A node with an id is marked, so an editor showing the page can find it
@@ -75,7 +75,7 @@ foreach ($spec["layout"] as $node) {
         echo "<div class=\"koolreport-spec-row\"" . ($id !== null ? " data-spec-id=\"" . htmlspecialchars($id, ENT_QUOTES) . "\"" : "") . ">";
         $spans = Registry::rowSpans($node["row"]);
         foreach ($node["row"] as $j => $child) {
-            if ($this->visible($child)) {
+            if ($this->visible($child) && (!isset($child["only"]) || $child["only"] === "screen")) {
                 echo \koolreport\spec\SpecReport::cellTag($spans[$j], isset($child["id"]) ? $child["id"] : null);
                 $show($child);
                 echo "</div>";

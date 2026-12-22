@@ -15,7 +15,7 @@ namespace koolreport\spec;
 class Vocabulary
 {
     const VERSIONS = array(0, 1);
-    const TOP_KEYS = array('$schema', 'version', 'title', 'about', 'params', 'data', 'layout');
+    const TOP_KEYS = array('$schema', 'version', 'title', 'about', 'params', 'data', 'layout', 'exports');
     const PARAM_TYPES = array('string', 'number', 'integer', 'boolean', 'date', 'dateRange', 'list');
     const PARAM_KEYS = array('type', 'label', 'default', 'options', 'allowAll', 'dependsOn', 'min', 'max', 'control', 'note');
     const CONTROLS = array(
@@ -104,7 +104,58 @@ class Vocabulary
         'csv' => 'CSV',
         'xlsx' => 'Excel',
     );
+    const EXPORT_TYPES = array(
+        'pdf' => 'PDF',
+        'png' => 'PNG image',
+        'jpg' => 'JPG image',
+        'xlsx' => 'Excel',
+        'ods' => 'OpenDocument',
+        'xls' => 'Excel 97-2003',
+        'csv' => 'CSV',
+        'json' => 'JSON',
+    );
+    const EXPORT_KEYS = array(
+        'pdf' => array('type', 'title', 'paper', 'orientation', 'margin', 'header', 'footer', 'layout'),
+        'png' => array('type', 'title', 'paper', 'orientation', 'margin', 'layout'),
+        'jpg' => array('type', 'title', 'paper', 'orientation', 'margin', 'layout'),
+        'xlsx' => array('type', 'title', 'sheets'),
+        'ods' => array('type', 'title', 'sheets'),
+        'xls' => array('type', 'title', 'sheets'),
+        'csv' => array('type', 'title', 'data', 'columns', 'delimiter', 'header'),
+        'json' => array('type', 'title', 'data', 'columns'),
+    );
+    const EXPORT_NAME = '^[A-Za-z][A-Za-z0-9_-]{0,63}$';
+    const DELIMITERS = array(',', ';', '	', '|');
     const DRILL_KEYS = array('set', 'clear');
+    const PAPERS = array('A3', 'A4', 'A5', 'Letter', 'Legal');
+    const ORIENTATIONS = array('portrait', 'landscape');
+    const MARGIN_PATTERN = '^[0-9]{1,3}(\\.[0-9]{1,2})?(cm|mm|in)$';
+    const ONLY = array('screen', 'print');
+    const EXCEL_BLOCKS = array(
+        'text' => array('text', 'bold', 'size', 'color', 'width', 'place', 'when', 'id', 'note'),
+        'inputs' => array('inputs', 'place', 'when', 'id', 'note'),
+        'figures' => array('figures', 'place', 'when', 'id', 'note'),
+        'table' => array('widget', 'data', 'columns', 'sorting', 'limit', 'showFooter', 'header', 'place', 'when', 'id', 'note'),
+        'pivot' => array('widget', 'data', 'rowDimension', 'columnDimension', 'measures', 'rowSort', 'columnSort', 'headerMap', 'totalName', 'grandTotalName', 'showDataHeaders', 'hideGrandTotalRow', 'hideGrandTotalColumn', 'hideSubTotalRows', 'hideSubTotalColumns', 'place', 'when', 'id', 'note'),
+        'chart' => array('widget', 'data', 'columns', 'title', 'xAxisTitle', 'yAxisTitle', 'stacked', 'legend', 'showValues', 'width', 'height', 'place', 'when', 'id', 'note'),
+    );
+    const EXCEL_WIDGETS = array(
+        'Table' => 'table',
+        'PivotTable' => 'pivot',
+        'PivotMatrix' => 'pivot',
+        'ColumnChart' => 'chart',
+        'BarChart' => 'chart',
+        'LineChart' => 'chart',
+        'AreaChart' => 'chart',
+        'PieChart' => 'chart',
+        'DonutChart' => 'chart',
+        'RadarChart' => 'chart',
+    );
+    const EXCEL_COLUMN_KEYS = array('label', 'type', 'decimals', 'prefix', 'suffix', 'thousandSep', 'displayFormat', 'excelFormatCode', 'footer', 'footerText', 'width');
+    const EXCEL_FIGURE_KEYS = array('title', 'data', 'value', 'baseValue', 'format', 'when');
+    const EXCEL_FORMAT_KEYS = array('decimals', 'prefix', 'suffix', 'thousandSep', 'excelFormatCode');
+    const EXCEL_PLACES = array('right', 'under');
+    const EXCEL_LEGENDS = array('right', 'left', 'top', 'bottom');
     const WIDGET_PREFIXES = array(
         'google' => 'koolreport\\widgets\\google\\',
         'koolphp' => 'koolreport\\widgets\\koolphp\\',
@@ -124,6 +175,6 @@ class Vocabulary
         'DataTables' => 'koolreport\\datagrid\\DataTables',
         'PivotTable' => 'koolreport\\pivot\\widgets\\PivotTable',
     );
-    const WIDGET_NODE_KEYS = array('widget', 'data', 'note', 'when', 'drill', 'id', 'span');
+    const WIDGET_NODE_KEYS = array('widget', 'data', 'note', 'when', 'drill', 'id', 'span', 'pageBreak', 'only');
     const CONTROL_NAMES = array('text', 'select', 'radio', 'number', 'checkboxes', 'checkbox', 'date', 'dateRange');
 }

@@ -142,13 +142,25 @@ class Validator
     protected function collectIds($spec)
     {
         $found = array();
-        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $i => $node) {
-            if (is_array($node) && array_key_exists("id", $node)) {
-                $found["layout[$i]"] = $node["id"];
+        foreach (Exports::layouts($spec) as $path => $layout) {
+            foreach (is_array($layout) ? $layout : array() as $i => $node) {
+                if (is_array($node) && array_key_exists("id", $node)) {
+                    $found["{$path}[$i]"] = $node["id"];
+                }
+                foreach (is_array($node) && isset($node["row"]) && is_array($node["row"]) ? $node["row"] : array() as $j => $child) {
+                    if (is_array($child) && array_key_exists("id", $child)) {
+                        $found["{$path}[$i].row[$j]"] = $child["id"];
+                    }
+                }
             }
-            foreach (is_array($node) && isset($node["row"]) && is_array($node["row"]) ? $node["row"] : array() as $j => $child) {
-                if (is_array($child) && array_key_exists("id", $child)) {
-                    $found["layout[$i].row[$j]"] = $child["id"];
+        }
+        foreach (Exports::sheets($spec) as $path => $sheet) {
+            if (is_array($sheet) && array_key_exists("id", $sheet)) {
+                $found[$path] = $sheet["id"];
+            }
+            foreach (is_array($sheet) && isset($sheet["blocks"]) && is_array($sheet["blocks"]) ? $sheet["blocks"] : array() as $j => $block) {
+                if (is_array($block) && array_key_exists("id", $block)) {
+                    $found["$path.blocks[$j]"] = $block["id"];
                 }
             }
         }
@@ -277,7 +289,8 @@ class Validator
                 $this->checkLayoutNode("layout[$i]", $node, $data, $inForm, null);
             }
         }
-        $this->decideAllWarnings($data, Registry::layoutNodes($layout));
+        $readers = array_key_exists("exports", $spec) ? $this->checkExports($spec["exports"], $data, $layout) : array();
+        $this->decideAllWarnings($data, array_merge(array_values(Registry::layoutNodes($layout)), $readers));
         // Columns known without running (inline rows, declared dataset columns, the stores they feed): a step reading
         // a column that is not there, a chart given one column. Only on a spec with no errors, which it can read.
         if (!$this->errors) {
@@ -312,6 +325,7 @@ class Validator
         }
         if (is_array($node)) {
             unset($node["id"]);   // checked by collectIds
+            $node = $this->checkOnPaper($path, $node, $row !== null);
         }
         if (is_array($node) && isset($node["note"]) && !is_string($node["note"])) {
             $this->error("$path.note", "must be a text");
@@ -364,6 +378,7 @@ class Validator
      */
     protected function checkRow($path, $node, $data, &$inForm)
     {
+        $node = $this->checkOnPaper($path, $node, false);
         $this->checkKeys($path, $node, array("row", "when", "id", "note"));
         if (isset($node["note"]) && !is_string($node["note"])) {
             $this->error("$path.note", "must be a text");
@@ -424,6 +439,432 @@ class Validator
             }
             if (!$used || !$guarded) {
                 $this->warning($path, $message);
+            }
+        }
+    }
+
+    /**
+     * "exports": the files the report can be downloaded as
+     *
+     * @return array What they show of their own, as layout nodes that read data
+     */
+    protected function checkExports($exports, $data, $page)
+    {
+        if (!is_array($exports) || ($exports && !$this->isObject($exports))) {
+            $this->error("exports", "must be an object of name => export: {\"pdf-1\": {\"type\": \"pdf\"}, \"excel-1\": {\"type\": \"xlsx\"}}");
+            return array();
+        }
+        $readers = array();
+        $paper = 0;
+        $follow = 0;
+        foreach ($exports as $name => $export) {
+            $path = "exports.$name";
+            if (!preg_match("/" . Vocabulary::EXPORT_NAME . "/D", $name)) {
+                $this->error($path, "the name of an export is letters, digits, _ and -, starting with a letter (at most 64)");
+                continue;
+            }
+            $type = is_array($export) && isset($export["type"]) ? $export["type"] : null;
+            if (!is_string($type) || !isset(Vocabulary::EXPORT_TYPES[$type])) {
+                $this->error(is_array($export) ? "$path.type" : $path, "an export is an object with a \"type\", one of: " . implode(", ", array_keys(Vocabulary::EXPORT_TYPES)));
+                continue;
+            }
+            $this->checkKeys($path, $export, Vocabulary::EXPORT_KEYS[$type]);
+            if (array_key_exists("title", $export) && (!is_string($export["title"]) || mb_strlen($export["title"], "UTF-8") > 100)) {
+                $this->error("$path.title", "what the download is called: a text of at most 100 characters");
+            }
+            if (Exports::onPaper($export)) {
+                $paper++;
+                $this->checkPaper($path, $export);
+                if (array_key_exists("layout", $export)) {
+                    $readers = array_merge($readers, array_values(Registry::layoutNodes($this->checkExportLayout("$path.layout", $export["layout"], $data))));
+                } else {
+                    $follow++;
+                }
+            } elseif (Exports::isData($export)) {
+                $readers = array_merge($readers, $this->checkDataFile($path, $export, $data));
+            } elseif (array_key_exists("sheets", $export)) {
+                $readers = array_merge($readers, $this->checkSheets("$path.sheets", $export["sheets"], $data));
+            }
+        }
+        foreach ($paper && !$follow ? Registry::layoutNodes($page) : array() as $path => $node) {
+            if (is_array($node) && isset($node["only"]) && $node["only"] === "print") {
+                $this->warning("$path.only", "is shown nowhere: every PDF and picture in \"exports\" has a layout of its own, so an item only for them belongs there");
+            }
+        }
+        return $readers;
+    }
+
+    /**
+     * An export of the type csv or json. Returns what it reads, as a layout node.
+     */
+    protected function checkDataFile($path, $export, $data)
+    {
+        $store = isset($export["data"]) ? $export["data"] : null;
+        $columns = isset($export["columns"]) ? $export["columns"] : null;
+        if (!is_string($store) || !isset($data[$store])) {
+            $this->error("$path.data", "required: the data store whose rows are the file; defined: " . implode(", ", array_keys($data)));
+        }
+        if (array_key_exists("columns", $export)) {
+            $list = $this->isList($columns) && $columns && $columns === array_filter($columns, "is_string");
+            $map = $export["type"] === "csv" && is_array($columns) && $columns && $this->isObject($columns);
+            if (!$list && !$map) {
+                $this->error("$path.columns", "must be a list of the data's columns: [\"month\", \"amount\"]" . ($export["type"] === "csv" ? ", or {\"amount\": {\"label\": \"Revenue\"}}" : ""));
+                $columns = null;
+            } elseif ($list && count(array_unique($columns)) < count($columns)) {
+                $this->error("$path.columns", "names a column twice");
+            }
+            foreach ($map && !$list ? $columns : array() as $key => $settings) {
+                if (!is_array($settings) || array_diff(array_keys($settings), array("label")) || (isset($settings["label"]) && !is_string($settings["label"]))) {
+                    $this->error("$path.columns.$key", "takes a \"label\" only: {\"label\": \"Revenue\"}");
+                }
+            }
+        }
+        if (array_key_exists("delimiter", $export) && !in_array($export["delimiter"], Vocabulary::DELIMITERS, true)) {
+            $this->error("$path.delimiter", "must be one of: " . implode(" ", array_map("json_encode", Vocabulary::DELIMITERS)));
+        }
+        if (array_key_exists("header", $export) && !is_bool($export["header"])) {
+            $this->error("$path.header", "true or false");
+        }
+        return is_string($store) ? array(array("data" => $store)) : array();
+    }
+
+    /**
+     * What a PDF or picture shows, when it does not follow the page. Returns the layout.
+     */
+    protected function checkExportLayout($at, $layout, $data)
+    {
+        if (!$this->isList($layout) || !$layout) {
+            $this->error($at, "must be a list of widgets, headings, texts and rows: [{\"widget\": \"Table\", \"data\": \"orders\"}]; without \"layout\" the export follows the page");
+            return array();
+        }
+        $inForm = array();
+        foreach ($layout as $i => $node) {
+            $nodes = array("{$at}[$i]" => $node);
+            $row = is_array($node) && array_key_exists("row", $node);
+            foreach ($row && is_array($node["row"]) ? $node["row"] : array() as $j => $child) {
+                $nodes["{$at}[$i].row[$j]"] = $child;
+            }
+            foreach ($nodes as $path => $n) {
+                foreach (array("form" => "a form", "export" => "download links", "breadcrumb" => "a breadcrumb") as $key => $what) {
+                    if (is_array($n) && array_key_exists($key, $n)) {
+                        $this->error("$path.$key", "$what is never printed: keep it in the page's \"layout\"");
+                    }
+                }
+                if (is_array($n) && array_key_exists("only", $n)) {
+                    $this->error("$path.only", "everything in an export's layout is on paper and nowhere else: leave \"only\" out");
+                }
+                if (is_array($n) && array_key_exists("drill", $n)) {
+                    $this->error("$path.drill", "nothing can be clicked on paper: leave \"drill\" out");
+                }
+            }
+            if ($row) {
+                $this->checkRow("{$at}[$i]", $node, $data, $inForm);
+            } else {
+                $this->checkLayoutNode("{$at}[$i]", $node, $data, $inForm, null);
+            }
+        }
+        return $layout;
+    }
+
+    /**
+     * "pageBreak" and "only" of a node: how it behaves on paper. Returns the node without them.
+     *
+     * @param string $path  The node's path
+     * @param array  $node  The node
+     * @param bool   $inRow Whether it is inside a row
+     *
+     * @return array
+     */
+    protected function checkOnPaper($path, $node, $inRow)
+    {
+        $unprinted = null;
+        foreach (array("form" => "a form", "export" => "download links", "breadcrumb" => "a breadcrumb") as $key => $what) {
+            $unprinted = $unprinted === null && array_key_exists($key, $node) ? $what : $unprinted;
+        }
+        foreach (array("pageBreak", "only") as $key) {
+            if (!array_key_exists($key, $node)) {
+                continue;
+            }
+            if ($unprinted !== null) {
+                $this->error("$path.$key", "$unprinted is never printed: leave \"$key\" out");
+            } elseif ($key === "pageBreak" && $inRow) {
+                $this->error("$path.pageBreak", "put it on the row: the nodes of a row are side by side on one page");
+            } elseif ($key === "pageBreak" && !is_bool($node[$key])) {
+                $this->error("$path.pageBreak", "true to start on a new page (or leave it out)");
+            } elseif ($key === "only" && !in_array($node[$key], Vocabulary::ONLY, true)) {
+                $this->error("$path.only", "\"screen\" or \"print\"; leave it out to show the item on both");
+            }
+            unset($node[$key]);
+        }
+        return $node;
+    }
+
+    /**
+     * The paper of a PDF or picture
+     */
+    protected function checkPaper($path, $print)
+    {
+        foreach (array("paper" => Vocabulary::PAPERS, "orientation" => Vocabulary::ORIENTATIONS) as $key => $values) {
+            if (array_key_exists($key, $print) && !in_array($print[$key], $values, true)) {
+                $this->error("$path.$key", "must be one of: " . implode(", ", $values));
+            }
+        }
+        if (array_key_exists("margin", $print) && (!is_string($print["margin"]) || !preg_match("/" . Vocabulary::MARGIN_PATTERN . "/D", $print["margin"]))) {
+            $this->error("$path.margin", "a size in cm, mm or in, e.g. \"1.5cm\"");
+        }
+        foreach (array("header", "footer") as $key) {
+            if (array_key_exists($key, $print) && !is_string($print[$key])) {
+                $this->error("$path.$key", "must be a text, e.g. \"Page {page} of {pages}\"");
+            } elseif (isset($print[$key])) {
+                foreach (PrintMode::TOKENS as $token) {
+                    if (isset($this->paramDefs[$token]) && strpos($print[$key], "{" . $token . "}") !== false) {
+                        $this->warning("$path.$key", "{" . $token . "} is the " . ($token === "date" ? "day of printing" : ($token === "page" ? "page number" : "number of pages")) . " here, not the input \"$token\"");
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The sheets of a workbook, made by hand
+     *
+     * @return array Its blocks (and the figures of its "figures" blocks), as layout nodes that read data
+     */
+    protected function checkSheets($at, $sheets, $data)
+    {
+        if (!$this->isList($sheets) || !$sheets) {
+            $this->error($at, "must be a list of sheets: [{\"name\": \"Sales\", \"blocks\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]; without \"sheets\" the workbook follows the page");
+            return array();
+        }
+        $names = array("chart_data" => true, "history" => true);   // koolreport/excel's own sheet, and a name Excel keeps for itself
+        $readers = array();
+        foreach ($sheets as $i => $sheet) {
+            $path = "{$at}[$i]";
+            if (!$this->isObject($sheet)) {
+                $this->error($path, "must be an object: {\"name\": \"Sales\", \"blocks\": [...]}");
+                continue;
+            }
+            $this->checkKeys($path, $sheet, array("name", "blocks", "id"));
+            $name = isset($sheet["name"]) ? $sheet["name"] : null;
+            if (!is_string($name) || trim($name) === "" || mb_strlen($name, "UTF-8") > 31 || preg_match('/[\\\\\/?*:\[\]\x00-\x1F]|^\'|\'$/', $name)) {
+                $this->error("$path.name", "the sheet's tab: a text of at most 31 characters without \\ / ? * : [ ], not starting or ending with '");
+            } elseif (isset($names[mb_strtolower($name, "UTF-8")])) {
+                $this->error("$path.name", "\"$name\" is " . ($names[mb_strtolower($name, "UTF-8")] === true ? "a name Excel does not allow here" : "already the name of another sheet"));
+            } else {
+                $names[mb_strtolower($name, "UTF-8")] = $path;
+            }
+            if (!isset($sheet["blocks"]) || !$this->isList($sheet["blocks"])) {
+                $this->error("$path.blocks", "required: a list of blocks ([] for none yet)");
+                continue;
+            }
+            foreach ($sheet["blocks"] as $j => $block) {
+                $readers = array_merge($readers, $this->checkBlock("$path.blocks[$j]", $block, $data));
+            }
+        }
+        return $readers;
+    }
+
+    protected function checkBlock($path, $block, $data)
+    {
+        $kinds = array_intersect(array("text", "inputs", "figures", "widget"), is_array($block) ? array_keys($block) : array());
+        if (count($kinds) !== 1) {
+            $this->error($path, "must be one of {\"text\": ...}, {\"inputs\": [...]}, {\"figures\": [...]} or {\"widget\": ..., \"data\": ...}");
+            return array();
+        }
+        $kind = reset($kinds);
+        if ($kind === "widget") {
+            if (!is_string($block["widget"]) || !isset(Vocabulary::EXCEL_WIDGETS[$block["widget"]])) {
+                $this->error("$path.widget", "Excel draws: " . implode(", ", array_keys(Vocabulary::EXCEL_WIDGETS)));
+                return array();
+            }
+            $kind = Vocabulary::EXCEL_WIDGETS[$block["widget"]];
+        }
+        $this->checkKeys($path, $block, Vocabulary::EXCEL_BLOCKS[$kind]);
+        if (isset($block["when"])) {
+            $this->checkWhen("$path.when", $block["when"]);
+        }
+        foreach (array("text", "title", "xAxisTitle", "yAxisTitle", "note", "totalName", "grandTotalName") as $key) {
+            if (array_key_exists($key, $block) && !is_string($block[$key])) {
+                $this->error("$path.$key", "must be a text");
+            }
+        }
+        foreach ($block as $key => $value) {
+            if (in_array($key, array("bold", "showFooter", "stacked", "showValues", "showDataHeaders"), true) || strpos($key, "hide") === 0) {
+                if (!is_bool($value)) {
+                    $this->error("$path.$key", "true or false");
+                }
+            }
+        }
+        $sizes = array("text" => array("size" => array(6, 72), "width" => array(1, 50)), "chart" => array("width" => array(2, 50), "height" => array(5, 100)), "table" => array("limit" => array(1, PHP_INT_MAX)));
+        foreach (isset($sizes[$kind]) ? $sizes[$kind] : array() as $key => $range) {
+            if (array_key_exists($key, $block) && (!is_int($block[$key]) || $block[$key] < $range[0] || $block[$key] > $range[1])) {
+                $this->error("$path.$key", "a whole number" . ($range[1] === PHP_INT_MAX ? ", at least 1" : " from {$range[0]} to {$range[1]}"));
+            }
+        }
+        foreach (array("place" => Vocabulary::EXCEL_PLACES, "legend" => Vocabulary::EXCEL_LEGENDS) as $key => $values) {
+            if (array_key_exists($key, $block) && !in_array($block[$key], $values, true)) {
+                $this->error("$path.$key", "must be one of: " . implode(", ", $values) . ($key === "place" ? "; leave it out for below everything" : ""));
+            }
+        }
+        $this->checkColors($path, $block, array("color"));
+        if (isset($block["header"])) {
+            if (!is_array($block["header"]) || (isset($block["header"]["bold"]) && !is_bool($block["header"]["bold"]))) {
+                $this->error("$path.header", "must be an object: {\"bold\": true, \"color\": \"#FFFFFF\", \"background\": \"#1F4E79\"}");
+            } else {
+                $this->checkKeys("$path.header", $block["header"], array("bold", "color", "background"));
+                $this->checkColors("$path.header", $block["header"], array("color", "background"));
+            }
+        }
+        if ($kind === "inputs") {
+            if (!$this->isList($block["inputs"]) || !$block["inputs"]) {
+                $this->error("$path.inputs", "must be a list of params, e.g. [\"year\"]");
+            } else {
+                foreach ($block["inputs"] as $k => $name) {
+                    $this->declared("$path.inputs[$k]", $name);
+                }
+            }
+        }
+        if ($kind === "figures") {
+            return $this->checkFigures($path, $block, $data);
+        }
+        if (!isset($block["widget"])) {
+            return array();
+        }
+        $this->checkBlockData($path, $block, $data);
+        if ($kind === "pivot") {
+            foreach (array("rowDimension", "columnDimension") as $key) {
+                if (isset($block[$key]) && !is_string($block[$key])) {
+                    $this->error("$path.$key", "must be the name of a dimension");
+                }
+            }
+            if (isset($block["measures"]) && (!$this->isList($block["measures"]) || count(array_filter($block["measures"], "is_string")) !== count($block["measures"]))) {
+                $this->error("$path.measures", "must be a list, e.g. [\"amount - sum\"]");
+            }
+            // koolreport/pivot also takes PHP functions here: a spec gives data only
+            foreach (array("headerMap" => null, "rowSort" => array("asc", "desc"), "columnSort" => array("asc", "desc")) as $key => $values) {
+                $bad = isset($block[$key]) && (!is_array($block[$key]) || array_filter($block[$key], function ($v) use ($values) {
+                    return !is_string($v) || ($values !== null && !in_array($v, $values, true));
+                }));
+                if ($bad) {
+                    $this->error("$path.$key", $values === null ? "must be an object: {\"amount - sum\": \"Revenue\"}" : "must be an object: {\"amount - sum\": \"desc\"}");
+                }
+            }
+            $this->checkPivotSource($path, array("widget" => "pivot." . $block["widget"]) + $block, $data);
+        } else {
+            $this->checkPivotSource($path, array("widget" => "Table") + $block, $data);
+            $this->checkBlockColumns($path, $block, $kind);
+        }
+        return array($block);
+    }
+
+    protected function checkColors($path, $set, $keys)
+    {
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $set) && (!is_string($set[$key]) || !preg_match('/^#[0-9A-Fa-f]{6}$/D', $set[$key]))) {
+                $this->error("$path.$key", "a color such as \"#1F4E79\"");
+            }
+        }
+    }
+
+    protected function checkBlockData($path, $block, $data)
+    {
+        if (!isset($block["data"]) || !is_string($block["data"]) || !array_key_exists($block["data"], $data)) {
+            $this->error("$path.data", "must name a data store in \"data\"; defined: " . implode(", ", array_keys($data)));
+        }
+    }
+
+    protected function checkFigures($path, $block, $data)
+    {
+        if (!$this->isList($block["figures"]) || !$block["figures"]) {
+            $this->error("$path.figures", "must be a list: [{\"title\": \"Revenue\", \"data\": \"totals\", \"value\": \"amount\"}]");
+            return array();
+        }
+        $readers = array();
+        foreach ($block["figures"] as $k => $figure) {
+            $at = "$path.figures[$k]";
+            if (!$this->isObject($figure)) {
+                $this->error($at, "must be an object: {\"title\": \"Revenue\", \"data\": \"totals\", \"value\": \"amount\"}");
+                continue;
+            }
+            $this->checkKeys($at, $figure, Vocabulary::EXCEL_FIGURE_KEYS);
+            if (isset($figure["title"]) && !is_string($figure["title"])) {
+                $this->error("$at.title", "must be a text");
+            }
+            if (!isset($figure["value"])) {
+                $this->error("$at.value", "required: a number, or a column of the data store");
+            }
+            $column = false;
+            foreach (array("value", "baseValue") as $key) {
+                $named = isset($figure[$key]) && is_string($figure[$key]) && !is_numeric($figure[$key]);
+                $column = $column || $named;
+                if (isset($figure[$key]) && !is_numeric($figure[$key]) && (!$named || $figure[$key] === "")) {
+                    $this->error("$at.$key", "a number, or the name of a column of the data store (its first row is shown)");
+                }
+            }
+            if ($column || isset($figure["data"])) {
+                $this->checkBlockData($at, $figure, $data);
+            }
+            if (isset($figure["format"])) {
+                if (!is_array($figure["format"])) {
+                    $this->error("$at.format", "must be an object: {\"prefix\": \"$\", \"decimals\": 2}");
+                } else {
+                    $this->checkKeys("$at.format", $figure["format"], Vocabulary::EXCEL_FORMAT_KEYS);
+                    $this->checkNumberSettings("$at.format", $figure["format"]);
+                }
+            }
+            if (isset($figure["when"])) {
+                $this->checkWhen("$at.when", $figure["when"]);
+            }
+            $readers[] = $figure + (isset($block["when"]) && is_array($block["when"]) ? array("when" => $block["when"]) : array());
+        }
+        return $readers;
+    }
+
+    protected function checkBlockColumns($path, $block, $kind)
+    {
+        if (isset($block["sorting"]) && (!$this->isObject($block["sorting"]) || array_diff(array_filter($block["sorting"], "is_scalar"), array("asc", "desc"))
+            || count(array_filter($block["sorting"], "is_string")) !== count($block["sorting"]))) {
+            $this->error("$path.sorting", "must be an object: {\"amount\": \"desc\"}");
+        }
+        if (!array_key_exists("columns", $block)) {
+            return;
+        }
+        $columns = $block["columns"];
+        if (!is_array($columns) || !$columns || ($this->isList($columns) && count(array_filter($columns, "is_string")) !== count($columns))) {
+            $this->error("$path.columns", "must be a list of column names or an object of column => settings; leave it out for every column");
+            return;
+        }
+        if ($kind === "chart" && count($columns) < 2) {
+            $this->error("$path.columns", "a chart needs the column that names its points, then at least one of numbers");
+        }
+        foreach ($this->isList($columns) ? array() : $columns as $name => $settings) {
+            if (!is_array($settings)) {
+                $this->error("$path.columns.$name", "must be an object of settings ({} for none)");
+                continue;
+            }
+            $this->checkKeys("$path.columns.$name", $settings, Vocabulary::EXCEL_COLUMN_KEYS);
+            $this->checkNumberSettings("$path.columns.$name", $settings);
+        }
+    }
+
+    protected function checkNumberSettings($path, $settings)
+    {
+        foreach (array_intersect_key($settings, array_flip(Vocabulary::EXCEL_COLUMN_KEYS)) as $key => $value) {
+            if ($key === "decimals") {
+                $ok = is_int($value) && $value >= 0 && $value <= 10;
+                $what = "a whole number from 0 to 10";
+            } elseif ($key === "width") {
+                $ok = (is_int($value) || is_float($value)) && $value >= 1 && $value <= 255;
+                $what = "a number of characters from 1 to 255";
+            } elseif ($key === "footer") {
+                $ok = is_string($value) && in_array(strtolower($value), Excel::FOOTERS, true);
+                $what = "one of: " . implode(", ", Excel::FOOTERS);
+            } else {
+                $ok = is_string($value);
+                $what = "must be a text";
+            }
+            if (!$ok) {
+                $this->error("$path.$key", $what);
             }
         }
     }
@@ -1229,33 +1670,38 @@ class Validator
     }
 
     /**
-     * {"export": ["csv", "xlsx"], "data": store or [stores], "label": "Download"}: download links
+     * {"export": ["csv", "xlsx"], "data": store or [stores], "label": "Download"}: download links for data stores;
+     * {"export": ["pdf-1", "excel-1"]}: for files of "exports"
      */
     protected function checkExport($path, $node, $stores)
     {
         foreach (array_keys($node) as $key) {
             if (!in_array($key, array("export", "data", "label", "note"), true)) {
-                $this->error("$path.$key", "an export node takes \"export\" (formats), \"data\" (the data store or stores), \"label\" and \"note\"");
+                $this->error("$path.$key", "an export node takes \"export\" (formats, or names of \"exports\"), \"data\" (the data store or stores), \"label\" and \"note\"");
             }
         }
-        $formats = $node["export"];
-        if (!$this->isList($formats) || !$formats) {
-            $this->error("$path.export", "must be a list of formats: \"csv\" (built in), \"xlsx\" (KoolReport Pro: koolreport/excel)");
-        } else {
-            foreach ($formats as $j => $format) {
-                if (!in_array($format, array_keys(Registry::$exportFormats), true)) {
-                    $this->error("$path.export[$j]", "must be \"csv\" or \"xlsx\"");
-                }
-            }
-        }
+        $exports = array_keys(Exports::all($this->spec));
+        $formats = array_keys(Vocabulary::EXPORT_FORMATS);
         $data = isset($node["data"]) ? $node["data"] : null;
-        if ($data === null) {
-            $this->error("$path.data", "required: the data store to download, or a list of them");
+        if (!$this->isList($node["export"]) || !$node["export"]) {
+            $this->error("$path.export", "must be a list: with \"data\", of formats: \"csv\" (built in), \"xlsx\" (KoolReport Pro: koolreport/excel); without \"data\", of names of \"exports\"");
         } else {
-            foreach ((array)$data as $j => $store) {
-                if (!is_string($store) || !in_array($store, $stores, true)) {
-                    $this->error(is_array($data) ? "$path.data[$j]" : "$path.data", "must name a data store in \"data\"; defined: " . implode(", ", $stores));
+            foreach ($node["export"] as $j => $name) {
+                if ($data !== null ? in_array($name, $formats, true) : in_array($name, $exports, true)) {
+                    continue;
                 }
+                if ($data !== null) {
+                    $this->error("$path.export[$j]", "with \"data\", must be \"" . implode("\" or \"", $formats) . "\""
+                        . (is_string($name) && (in_array($name, $exports, true) || isset(Vocabulary::EXPORT_TYPES[$name])) ? "; a file of \"exports\" goes in an export node of its own, without \"data\"" : ""));
+                } else {
+                    $this->error("$path.export[$j]", "without \"data\", must name a file of \"exports\" (" . ($exports ? "defined: " . implode(", ", $exports) : "none is defined: \"exports\": {\"pdf-1\": {\"type\": \"pdf\"}}") . ")"
+                        . (in_array($name, $formats, true) ? "; to download a data store as $name, add \"data\", or make an export of that type" : ""));
+                }
+            }
+        }
+        foreach ($data === null ? array() : (array)$data as $j => $store) {
+            if (!is_string($store) || !in_array($store, $stores, true)) {
+                $this->error(is_array($data) ? "$path.data[$j]" : "$path.data", "must name a data store in \"data\"; defined: " . implode(", ", $stores));
             }
         }
         if (isset($node["label"]) && !is_string($node["label"])) {

@@ -344,14 +344,10 @@ class Columns
             $out[] = array("path" => "$path.columns", "message" => "lists only one column, so the chart draws no values: list the category column and the value columns"
                 . ($values ? " (number columns of \"" . $n["data"] . "\" after its steps: " . implode(", ", array_slice($values, 0, 12)) . ")" : ""));
         };
-        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $i => $n) {
-            if (!is_array($n)) {
-                continue;
-            }
-            $check($n, "layout[$i]");
-            foreach (isset($n["row"]) && is_array($n["row"]) ? $n["row"] : array() as $j => $c) {
-                if (is_array($c)) {
-                    $check($c, "layout[$i].row[$j]");
+        foreach (Exports::layouts($spec) as $at => $layout) {
+            foreach (Registry::layoutNodes($layout, $at) as $path => $n) {
+                if (is_array($n)) {
+                    $check($n, $path);
                 }
             }
         }

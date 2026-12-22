@@ -79,26 +79,34 @@ class Ejector
         }
         $e->namespace = isset($options["namespace"]) ? trim($options["namespace"], "\\") : "App\\Reports";
         $view = $e->view();
+        $exports = array();   // name in code => the view an export is made from
+        foreach (Exports::codeNames($spec) as $name => $code) {
+            if (!Exports::isData($spec["exports"][$name])) {
+                $exports[$code] = Exports::onPaper($spec["exports"][$name]) ? $e->printView($name) : $e->excelView($name);
+            }
+        }
         $report = $e->report();
         if (!isset($options["embedSpec"]) || $options["embedSpec"]) {
-            $report .= static::specBlock(static::writtenJson($given, $written), $report, $view);
+            $report .= static::specBlock(static::writtenJson($given, $written), $report, $view, $exports);
         }
         if ($e->framework === "laravel") {
             $kebab = strtolower(preg_replace('/(?<!^)[A-Z]/', '-$0', $class));
             $dir = str_replace("\\", "/", preg_replace('/^App(\\\\|$)/', "app$1", $e->namespace));
-            return array(
-                "$dir/$class.php" => $report,
-                "$dir/$class.view.php" => $view,
+            $files = array("$dir/$class.php" => $report, "$dir/$class.view.php" => $view);
+            foreach ($exports as $code => $source) {
+                $files["$dir/$class$code.view.php"] = $source;
+            }
+            return $files + array(
                 "app/Http/Controllers/{$class}Controller.php" => $e->laravelController($kebab),
                 "resources/views/reports/$kebab.blade.php" => $e->laravelBlade(),
                 "routes" => "Route::get('/reports/$kebab', \\App\\Http\\Controllers\\{$class}Controller::class);",
             );
         }
-        return array(
-            "$class.php" => $report,
-            "$class.view.php" => $view,
-            "index.php" => $e->index(),
-        );
+        $files = array("$class.php" => $report, "$class.view.php" => $view);
+        foreach ($exports as $code => $source) {
+            $files["$class$code.view.php"] = $source;
+        }
+        return $files + array("index.php" => $e->index());
     }
 
     /** Opens and closes the spec block at the end of an ejected report class */
@@ -109,13 +117,17 @@ class Ejector
      * The comment block that carries the spec, as written ("x-" keys included), in the report class. json_encode writes "/" as "\/", so the
      * spec cannot end the comment; JSON has no raw newline in a string, so the end line cannot occur inside it.
      */
-    protected static function specBlock($json, $report, $view)
+    protected static function specBlock($json, $report, $view, $exports)
     {
+        $marks = "";
+        foreach ($exports as $code => $source) {
+            $marks .= " $code:" . static::fingerprint($source);
+        }
         return "\n" . static::SPEC_BLOCK_START . " the spec this report was made from, opened again as a spec by\n"
             . "   Ejector::import(), \"koolreport-spec import\" or the editor's Import. Changes to the code above are not\n"
             . "   read back. Delete this block if you no longer need it.\n"
             . $json . "\n"
-            . static::SPEC_BLOCK_END . " class:" . static::fingerprint($report) . " view:" . static::fingerprint($view) . " */\n";
+            . static::SPEC_BLOCK_END . " class:" . static::fingerprint($report) . " view:" . static::fingerprint($view) . $marks . " */\n";
     }
 
     /**
@@ -173,7 +185,7 @@ class Ejector
                 throw new SpecException("The koolreport-spec block in $name does not hold a JSON spec (" . json_last_error_msg() . ")");
             }
             $marks = array();
-            preg_match_all('/(class|view):([0-9a-f]{16})/', substr($body, $end), $m, PREG_SET_ORDER);
+            preg_match_all('/(\w+):([0-9a-f]{16})/', substr($body, $end), $m, PREG_SET_ORDER);
             foreach ($m as $mark) {
                 $marks[$mark[1]] = $mark[2];
             }
@@ -182,8 +194,12 @@ class Ejector
                 $edited[] = $name;
             }
             foreach ($files as $other => $otherCode) {
-                if ($other !== $name && substr($other, -9) === ".view.php" && isset($marks["view"])
-                    && static::fingerprint((string)$otherCode) !== $marks["view"]) {
+                // the exports' views are named after the class: SalesReport.php, SalesReportPdf1.view.php
+                $report = basename($name, ".php");
+                $code = strpos(basename($other), $report) === 0 ? substr(basename($other, ".view.php"), strlen($report)) : "";
+                $mark = isset($marks[$code]) ? $code : "view";
+                if ($other !== $name && substr($other, -9) === ".view.php" && isset($marks[$mark])
+                    && static::fingerprint((string)$otherCode) !== $marks[$mark]) {
                     $edited[] = $other;
                 }
             }
@@ -200,7 +216,7 @@ class Ejector
     {
         $offers = array();
         foreach ($this->layout() as $node) {
-            if (!isset($node["export"])) {
+            if (!isset($node["export"], $node["data"])) {
                 continue;
             }
             foreach ((array)$node["export"] as $format) {
@@ -212,28 +228,42 @@ class Ejector
         return $offers;
     }
 
+    /** Whether the report makes a workbook: an export, or a data store's */
+    protected function makesExcel()
+    {
+        return isset($this->exports()["xlsx"]) || (bool)array_filter(Exports::all($this->spec), array("koolreport\\spec\\Exports", "isBook"));
+    }
+
+    /** The engine that makes a PDF or picture */
+    protected function engineOf($type)
+    {
+        return Pdf::options($type === "pdf" ? $this->ejectable("pdf") : $this->ejectable("image") + $this->ejectable("pdf"), $type)["engine"];
+    }
+
+    // The engine's name is all eject needs: its path and token are read on the server that runs the report
+    protected function ejectable($key)
+    {
+        return isset($this->options["export"][$key]["engine"]) ? array("export" => array($key => array("engine" => $this->options["export"][$key]["engine"], "binary" => "-", "token" => "-"))) : array();
+    }
+
+    /**
+     * The downloads the page links to, as code: name => array(method, content type, file name)
+     */
+    protected function linkedCode($indent)
+    {
+        $title = isset($this->spec["title"]) ? preg_replace('/\{[^}]*\}/', "", $this->spec["title"]) : $this->class;
+        $names = Exports::codeNames($this->spec);
+        $files = array();
+        foreach (Exports::linked($this->layout()) as $name) {
+            $export = Exports::get($this->spec, $name);
+            $files[$name] = array("make" . $names[$name], Exports::mediaType($export["type"]), Exports::fileName($export, $title) . "-@@.{$export["type"]}");
+        }
+        return $files ? str_replace("-@@.", "-\" . date(\"Y-m-d\") . \".", $this->export($files, $indent)) : null;
+    }
+
     /**
      * Laravel: the controller (the report, downloads as responses) and its Blade view
      */
-    /**
-     * The downloads index.php or the Laravel controller serves: format => stores, and the Excel columns
-     * (store => column => array("label" => ...)) of stores shown with their own columns
-     */
-    protected function downloads($exports)
-    {
-        $offers = array();
-        $columns = array();
-        foreach ($exports as $format => $stores) {
-            $offers[$format] = array_keys($stores);
-        }
-        foreach (isset($exports["xlsx"]) ? $exports["xlsx"] : array() as $store => $cols) {
-            foreach ($cols !== null ? $cols : array() as $key => $label) {
-                $columns[$store][$key] = array("label" => $label);
-            }
-        }
-        return array($offers, $columns);
-    }
-
     protected function laravelController($kebab)
     {
         $class = $this->class;
@@ -241,9 +271,20 @@ class Ejector
             . "/**\n * Shows $class. Route: Route::get('/reports/$kebab', \\App\\Http\\Controllers\\{$class}Controller::class);\n */\n"
             . "class {$class}Controller extends Controller\n{\n    public function __invoke()\n    {\n"
             . "        \$report = new $class();\n        \$report->run();\n";
+        $files = $this->linkedCode(2);
+        if ($files !== null) {
+            $out .= "\n        // Files of the report (?__export=pdf-1): only what the page offers\n"
+                . "        \$files = $files;\n"
+                . "        \$file = request()->query(\"__export\");\n"
+                . "        if (is_string(\$file) && isset(\$files[\$file]) && request()->query(\"__export_data\") === null) {\n"
+                . "            list(\$make, \$type, \$name) = \$files[\$file];\n"
+                . "            return response(\$report->\$make(), 200, array(\n"
+                . "                \"Content-Type\" => \$type,\n"
+                . "                \"Content-Disposition\" => \"attachment; filename=\\\"\$name\\\"\",\n            ));\n        }\n";
+        }
         $exports = $this->exports();
         if ($exports) {
-            list($offers, $columns) = $this->downloads($exports);
+            $offers = array_map("array_keys", $exports);
             $out .= "\n        // Download links (?__export=csv&__export_data=store): only what the page offers\n"
                 . "        \$offers = " . $this->export($offers, 2) . ";\n"
                 . "        \$format = request()->query(\"__export\");\n"
@@ -252,10 +293,9 @@ class Ejector
                 . "            \$name = \$store . \"-\" . date(\"Y-m-d\");\n";
             if (isset($exports["xlsx"])) {
                 $out .= "            if (\$format === \"xlsx\") {\n"
-                    . "                \$columns = " . $this->export($columns, 4) . ";\n"
-                    . "                \$path = sys_get_temp_dir() . \"/\" . uniqid(\"report\", true) . \".xlsx\";\n"
-                    . "                \$report->exportToExcel(array(\"dataStores\" => array(\$store => isset(\$columns[\$store]) ? array(\"columns\" => \$columns[\$store]) : array())))->saveAs(\$path);\n"
-                    . "                return response()->download(\$path, \"\$name.xlsx\")->deleteFileAfterSend();\n            }\n";
+                    . "                return response(\$report->excel(\$store), 200, array(\n"
+                    . "                    \"Content-Type\" => \"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\n"
+                    . "                    \"Content-Disposition\" => \"attachment; filename=\\\"\$name.xlsx\\\"\",\n                ));\n            }\n";
             }
             if (isset($exports["csv"])) {
                 $out .= "            return response(\$report->csv(\$store), 200, array(\n"
@@ -280,9 +320,21 @@ class Ejector
         $class = $this->class;
         $out = "<?php\n// Runs $class. Composer's autoloader loads KoolReport.\nrequire_once __DIR__ . \"/vendor/autoload.php\";\nrequire_once __DIR__ . \"/$class.php\";\n\n"
             . "\$report = new $class();\n\$report->run();\n";
+        $files = $this->linkedCode(0);
+        if ($files !== null) {
+            $out .= "\n// Files of the report (?__export=pdf-1): only what the page offers\n"
+                . "\$files = $files;\n"
+                . "\$file = isset(\$_GET[\"__export\"]) ? \$_GET[\"__export\"] : null;\n"
+                . "if (is_string(\$file) && isset(\$files[\$file]) && !isset(\$_GET[\"__export_data\"])) {\n"
+                . "    list(\$make, \$type, \$name) = \$files[\$file];\n"
+                . "    \$content = \$report->\$make();\n"
+                . "    header(\"Content-Type: \$type\");\n"
+                . "    header(\"Content-Disposition: attachment; filename=\\\"\$name\\\"\");\n"
+                . "    echo \$content;\n    exit;\n}\n";
+        }
         $exports = $this->exports();
         if ($exports) {
-            list($offers, $columns) = $this->downloads($exports);
+            $offers = array_map("array_keys", $exports);
             $out .= "\n// Download links (?__export=csv&__export_data=store): only what the page offers\n"
                 . "\$offers = " . $this->export($offers) . ";\n"
                 . "\$format = isset(\$_GET[\"__export\"]) ? \$_GET[\"__export\"] : null;\n"
@@ -290,10 +342,10 @@ class Ejector
                 . "if (is_string(\$format) && isset(\$offers[\$format]) && in_array(\$store, \$offers[\$format], true)) {\n";
             if (isset($exports["xlsx"])) {
                 $out .= "    if (\$format === \"xlsx\") {\n"
-                    . "        \$columns = " . $this->export($columns, 2) . ";\n"
-                    . "        \$settings = isset(\$columns[\$store]) ? array(\"columns\" => \$columns[\$store]) : array();\n"
-                    . "        \$report->exportToExcel(array(\"dataStores\" => array(\$store => \$settings)))->toBrowser(\$store . \"-\" . date(\"Y-m-d\") . \".xlsx\");\n"
-                    . "        exit;\n    }\n";
+                    . "        \$xlsx = \$report->excel(\$store);\n"
+                    . "        header(\"Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\");\n"
+                    . "        header(\"Content-Disposition: attachment; filename=\\\"\" . \$store . \"-\" . date(\"Y-m-d\") . \".xlsx\\\"\");\n"
+                    . "        echo \$xlsx;\n        exit;\n    }\n";
             }
             if (isset($exports["csv"])) {
                 $out .= "    header(\"Content-Type: text/csv; charset=utf-8\");\n"
@@ -324,8 +376,18 @@ class Ejector
             $out .= "    // The app's database connections (config/database.php) as data sources, assets under public/\n"
                 . "    use \\koolreport\\laravel\\Friendship;\n\n";
         }
-        if (isset($this->exports()["xlsx"])) {
+        if ($this->makesExcel()) {
             $out .= "    // Excel downloads (koolreport/excel)\n    use \\koolreport\\excel\\ExcelExportable;\n\n";
+        }
+        $uses = array("phantomjs" => "export\\Exportable", "cloud" => "cloudexport\\Exportable");
+        $engines = array();
+        foreach (Exports::all($spec) as $export) {
+            if (Exports::onPaper($export)) {
+                $engines[$this->engineOf($export["type"])] = true;
+            }
+        }
+        foreach (array_intersect_key($uses, $engines) as $trait) {
+            $out .= "    // PDF and picture downloads\n    use \\koolreport\\$trait;\n\n";
         }
         if ($this->defs) {
             $out .= "    // The inputs come from the URL (GET) and fill the form in the view (koolreport/inputs).\n"
@@ -333,13 +395,66 @@ class Ejector
             $out .= $this->defaultParamValues() . "\n" . $this->bindParamsToInputs() . "\n";
         }
         $out .= $this->settings() . "\n" . $this->setup();
+        $types = array_column(array_values(Exports::all($spec)), "type");
         if (isset($this->exports()["csv"])) {
             $this->methods[] = $this->csvMethod();
+        }
+        if (isset($this->exports()["csv"]) || in_array("csv", $types, true)) {
+            $this->methods[] = static::sourceOf(__NAMESPACE__ . "\\DataFile", "csvText");
+        }
+        if (in_array("json", $types, true)) {
+            $this->methods[] = static::sourceOf(__NAMESPACE__ . "\\DataFile", "jsonText");
+        }
+        foreach (Exports::codeNames($spec) as $name => $code) {
+            $type = $spec["exports"][$name]["type"];
+            if (Exports::isData($spec["exports"][$name])) {
+                $this->methods[] = $this->dataFileMethod($name, $code);
+                continue;
+            }
+            $this->methods[] = $type === "pdf" ? $this->pdfMethod($name, $code) : (Exports::onPaper($spec["exports"][$name]) ? $this->imageMethod($name, $code)
+                : "    /**\n     * The Excel workbook \"$name\" (its bytes), from {$this->class}$code.view.php\n     */\n    public function make$code()\n    {\n        return \$this->workbook(\"{$this->class}$code\"" . ($type === "xlsx" ? "" : ", \"$type\"") . ");\n    }\n");
+        }
+        if ($this->makesExcel()) {
+            $this->methods[] = $this->excelMethod();
+        }
+        if (array_intersect(array("ods", "xls"), $types)) {
+            $this->methods[] = static::sourceOf(__NAMESPACE__ . "\\ExcelAs", "workbookAs");
+            $this->methods[] = static::sourceOf(__NAMESPACE__ . "\\ExcelAs", "odsFormat");
         }
         foreach ($this->methods as $method) {
             $out .= "\n" . $method;
         }
         return $out . "}\n";
+    }
+
+    /**
+     * A method of this package that needs nothing else of it, as a method of the ejected report
+     */
+    protected static function sourceOf($class, $method)
+    {
+        $m = new \ReflectionMethod($class, $method);
+        $lines = array_slice(file($m->getFileName()), $m->getStartLine() - 1, $m->getEndLine() - $m->getStartLine() + 1);
+        return "    " . $m->getDocComment() . "\n" . str_replace("public static function", "protected static function", implode("", $lines));
+    }
+
+    /**
+     * The method of an export of the type csv or json
+     */
+    protected function dataFileMethod($name, $code)
+    {
+        $export = $this->spec["exports"][$name];
+        $columns = Exports::columns($export);
+        $columns = $columns === null ? SpecReport::exportColumnsOf($this->layout(), $export["data"]) : $columns;
+        $header = !isset($export["header"]) || $export["header"];
+        $out = "    /**\n     * The file \"$name\" (its bytes): the rows of " . $export["data"] . " as " . Vocabulary::EXPORT_TYPES[$export["type"]] . "\n     */\n"
+            . "    public function make$code()\n    {\n        \$store = \$this->dataStore(" . $this->export($export["data"]) . ");\n";
+        if ($columns === null) {
+            $out .= "        \$columns = array_keys(\$store->meta()[\"columns\"]);\n        \$columns = array_combine(\$columns, \$columns);\n";
+        } else {
+            $out .= "        \$columns = " . $this->export($columns, 2) . ";\n";
+        }
+        return $out . "        return static::{$export["type"]}Text(\$store->data(), \$columns"
+            . ($export["type"] === "csv" && (isset($export["delimiter"]) || !$header) ? ", " . (isset($export["delimiter"]) && $export["delimiter"] === "\t" ? "\"\\t\"" : $this->export(isset($export["delimiter"]) ? $export["delimiter"] : ",")) . ($header ? "" : ", false") : "") . ");\n    }\n";
     }
 
     /**
@@ -358,19 +473,7 @@ class Ejector
             . "        \$columns = isset(\$shown[\$store]) ? \$shown[\$store] : null;\n"
             . "        if (\$columns === null) {\n            \$columns = array();\n"
             . "            foreach (array_keys(\$this->dataStore(\$store)->meta()[\"columns\"]) as \$key) {\n                \$columns[\$key] = \$key;\n            }\n        }\n"
-            . "        \$out = fopen(\"php://temp\", \"w+\");\n"
-            . "        fwrite(\$out, \"\\xEF\\xBB\\xBF\");\n"
-            . "        fputcsv(\$out, array_values(\$columns), \",\", \"\\\"\", \"\\\\\");\n"
-            . "        foreach (\$this->dataStore(\$store)->data() as \$row) {\n"
-            . "            \$line = array();\n"
-            . "            foreach (array_keys(\$columns) as \$key) {\n"
-            . "                \$value = isset(\$row[\$key]) ? \$row[\$key] : \"\";\n"
-            . "                // a text a spreadsheet would run as a formula is written as text\n"
-            . "                if (is_string(\$value) && \$value !== \"\" && strpos(\"=+-@\\t\\r\", \$value[0]) !== false) {\n"
-            . "                    \$value = \"'\" . \$value;\n                }\n"
-            . "                \$line[] = is_array(\$value) ? implode(\", \", \$value) : \$value;\n            }\n"
-            . "            fputcsv(\$out, \$line, \",\", \"\\\"\", \"\\\\\");\n        }\n"
-            . "        rewind(\$out);\n        \$content = stream_get_contents(\$out);\n        fclose(\$out);\n        return \$content;\n    }\n";
+            . "        return static::csvText(\$this->dataStore(\$store)->data(), \$columns);\n    }\n";
     }
 
     protected function defaultParamValues()
@@ -821,6 +924,613 @@ class Ejector
         return array_values(array_unique($names));
     }
 
+    // ---------------------------------------------------------------- the PDF
+
+    /**
+     * A header or footer line as PHP code giving the engine's text; null when there is none
+     */
+    protected function printLine($name, $key, $page, $pages, $escape)
+    {
+        $paper = PrintMode::paper(Exports::get($this->spec, $name));
+        if ($paper[$key] === null) {
+            return null;
+        }
+        $code = array();
+        foreach (preg_split('/(\{(?:' . implode("|", PrintMode::TOKENS) . ')\})/', $paper[$key], -1, PREG_SPLIT_DELIM_CAPTURE) as $i => $piece) {
+            if ($i % 2) {
+                $values = array("page" => $this->export($page), "pages" => $this->export($pages), "date" => $escape . "(date(\"Y-m-d\"))");
+                $code[] = $values[substr($piece, 1, -1)];
+            } elseif ($piece !== "") {
+                $code[] = $escape . "(" . $this->textCode($piece) . ")";
+            }
+        }
+        return implode(" . ", $code);
+    }
+
+    /**
+     * The method that makes a PDF of an ejected report: its view through the engine chosen when ejecting
+     */
+    protected function pdfMethod($name, $code)
+    {
+        $engine = $this->engineOf("pdf");
+        $paper = PrintMode::paper(Exports::get($this->spec, $name));
+        $view = $this->export($this->class . $code);
+        $landscape = $paper["orientation"] === "landscape";
+        $margin = $paper["margin"];
+        $div = "<div style=\"width:100%%;text-align:center;font-family:Helvetica,Arial,sans-serif;font-size:%s;color:#555\">";
+        $line = function ($key, $page, $pages, $size) use ($div, $name) {
+            $code = $this->printLine($name, $key, $page, $pages, "htmlspecialchars");
+            return $code === null ? null : $this->export(sprintf($div, $size)) . " . " . $code . " . \"</div>\"";
+        };
+        $body = array();
+        if ($engine === "phantomjs") {
+            $body[] = "\$file = \$this->export($view)->settings(array(\"useLocalTempFolder\" => \$dir, \"reportUrl\" => \"file://\$path/page.html\"))->pdf(array(";
+            $body[] = "    \"format\" => " . $this->export($paper["paper"]) . ",";
+            $body[] = "    \"orientation\" => " . $this->export($paper["orientation"]) . ",";
+            $body[] = "    \"margin\" => " . $this->export(($margin / 10) . "cm") . ",";
+            $body[] = "    \"zoom\" => 0.5,";
+            foreach (array("header", "footer") as $key) {
+                $text = $line($key, "{pageNum}", "{numPages}", "6pt");
+                if ($text !== null) {
+                    $body[] = "    \"$key\" => array(\"height\" => \"0.6cm\", \"contents\" => $text),";
+                }
+            }
+            $body[] = "));";
+            $body[] = "return base64_decode(\$file->toBase64());";
+            $body = $this->inFolder($body);
+        } elseif ($engine === "mpdf") {
+            $lines = array("header" => $line("header", "{PAGENO}", "{nbpg}", "9pt"), "footer" => $line("footer", "{PAGENO}", "{nbpg}", "9pt"));
+            $body[] = "// Scripts do not run in mPDF, and a PivotTable's hidden chart row would take it 220 MB";
+            $body[] = "\$html = preg_replace(array('~<script\\b.*?</script>~is', '~<tr class=.pivot-chart.*?</tr>~is'), \"\", \$this->render($view, true));";
+            $body[] = "\$mpdf = new \\Mpdf\\Mpdf(array(";
+            $body[] = "    \"format\" => " . $this->export($paper["paper"] . ($landscape ? "-L" : "")) . ",";
+            $body[] = "    \"margin_left\" => $margin,";
+            $body[] = "    \"margin_right\" => $margin,";
+            $body[] = "    \"margin_top\" => " . ($margin + ($lines["header"] === null ? 0 : 6)) . ",";
+            $body[] = "    \"margin_bottom\" => " . ($margin + ($lines["footer"] === null ? 0 : 6)) . ",";
+            $body[] = "    \"margin_header\" => " . $margin / 2 . ",";
+            $body[] = "    \"margin_footer\" => " . $margin / 2 . ",";
+            $body[] = "    \"autoScriptToLang\" => true,";
+            $body[] = "    \"autoLangToFont\" => true,";
+            $body[] = "));";
+            foreach (array("header" => "SetHTMLHeader", "footer" => "SetHTMLFooter") as $key => $call) {
+                if ($lines[$key] !== null) {
+                    $body[] = "\$mpdf->$call(" . $lines[$key] . ");";
+                }
+            }
+            $body[] = "\$mpdf->WriteHTML(\$html);";
+            $body[] = "return \$mpdf->Output(\"\", \"S\");";
+        } elseif ($engine === "cloud") {
+            $body[] = "\$file = \$this->cloudExport($view)->chromeHeadlessio(getenv(\"CHROMEHEADLESS_TOKEN\"))->settings(array(\"pageWaiting\" => \"networkidle0\"))->pdf(array(";
+            $body[] = "    \"format\" => " . $this->export($paper["paper"]) . ",";
+            $body[] = "    \"landscape\" => " . ($landscape ? "true" : "false") . ",";
+            $body[] = "    \"margin\" => " . $this->export(array_fill_keys(array("top", "right", "bottom", "left"), $margin . "mm"), 3) . ",";
+            $body[] = "    \"displayHeaderFooter\" => " . ($paper["header"] !== null || $paper["footer"] !== null ? "true" : "false") . ",";
+            foreach (array("header", "footer") as $key) {
+                $text = $line($key, "<span class=\"pageNumber\"></span>", "<span class=\"totalPages\"></span>", "9pt");
+                $body[] = "    \"{$key}Template\" => " . ($text === null ? "\"<span></span>\"" : $text) . ",";
+            }
+            $body[] = "));";
+            $body[] = "return base64_decode(\$file->toBase64());";
+        } else {
+            $width = (int)round(($paper["width"] - 2 * $margin) / 25.4 * 96);
+            $body = $this->inFolder(array(
+                "\$chrome = getenv(\"CHROME_PATH\") ?: \"/usr/bin/google-chrome\";",
+                "file_put_contents(\"\$dir/page.html\", \$this->render($view, true));",
+                "\$args = array(\$chrome, \"--headless\", \"--disable-gpu\", \"--no-first-run\", \"--hide-scrollbars\", \"--no-pdf-header-footer\",",
+                "    \"--run-all-compositor-stages-before-draw\", \"--virtual-time-budget=10000\", \"--window-size=$width,1000\",",
+                "    \"--user-data-dir=\$dir/profile\", \"--print-to-pdf=\$dir/out.pdf\", \"file://\$path/page.html\");",
+                "exec(implode(\" \", array_map(\"escapeshellarg\", \$args)) . \" 2>&1\", \$log, \$code);",
+                "if (!is_file(\"\$dir/out.pdf\")) {",
+                "    throw new \\Exception(\"Chrome made no PDF (exit code \$code): set CHROME_PATH to Chrome or Chromium on this server\");",
+                "}",
+                "return file_get_contents(\"\$dir/out.pdf\");",
+            ));
+        }
+        return "    /**\n     * The PDF \"$name\" (its bytes): {$this->class}$code.view.php printed with " . static::engineNeeds($engine) . "\n     */\n"
+            . "    public function make$code()\n    {\n        " . implode("\n        ", $body) . "\n    }\n";
+    }
+
+    /**
+     * The method that makes a picture of an ejected report: its view as one long page
+     */
+    protected function imageMethod($name, $code)
+    {
+        $export = Exports::get($this->spec, $name);
+        $type = $export["type"];
+        $engine = $this->engineOf($type);
+        $paper = PrintMode::paper($export);
+        $view = $this->export($this->class . $code);
+        list($width) = PrintMode::imageSize($paper, $engine);
+        $head = "<style>" . PrintMode::imageCss($paper, $engine) . "</style>";
+        $page = array("// The view, as wide as the paper", "\$html = str_replace(\"</head>\", " . $this->export($head . ($engine === "chrome" ? PrintMode::HEIGHT_SCRIPT : "") . "</head>") . ", \$this->render($view, true));");
+        if ($engine === "chrome") {
+            $body = $this->inFolder(array_merge(array("\$chrome = getenv(\"CHROME_PATH\") ?: \"/usr/bin/google-chrome\";"), $page, array(
+                "file_put_contents(\"\$dir/page.html\", \$html);",
+                "\$run = function (\$height, \$args) use (\$chrome, \$dir, \$path) {",
+                "    \$args = array_merge(array(\$chrome, \"--headless\", \"--disable-gpu\", \"--no-first-run\", \"--hide-scrollbars\", \"--run-all-compositor-stages-before-draw\",",
+                "        \"--virtual-time-budget=10000\", \"--window-size=$width,\$height\", \"--user-data-dir=\$dir/profile\"), \$args, array(\"file://\$path/page.html\"));",
+                "    exec(implode(\" \", array_map(\"escapeshellarg\", \$args)) . \" 2>&1\", \$log);",
+                "    return implode(\"\\n\", \$log);",
+                "};",
+                "// Chrome pictures its window: a first run says how tall the page is",
+                "if (!preg_match('/<html[^>]* data-height=\"(\\d+)\"/', \$run(1000, array(\"--dump-dom\")), \$m)) {",
+                "    throw new \\Exception(\"Chrome did not lay out the page: set CHROME_PATH to Chrome or Chromium on this server\");",
+                "}",
+                "if (\$m[1] > " . Pdf::TALLEST . ") {",
+                "    throw new \\Exception(\"The report is too long for a picture ({\$m[1]} pixels tall): download it as a PDF, or show fewer rows\");",
+                "}",
+                "\$run(\$m[1], array(\"--force-device-scale-factor=\" . (2 * \$m[1] > " . Pdf::TALLEST . " ? 1 : 2), \"--screenshot=\$dir/out.$type\"));",
+                "\$image = is_file(\"\$dir/out.$type\") ? file_get_contents(\"\$dir/out.$type\") : \"\";",
+                "if (\$image === \"\") {",
+                "    throw new \\Exception(\"Chrome made no picture\");",
+                "}",
+            ), $type !== "jpg" ? array() : array(
+                "if (strpos(\$image, \"\\x89PNG\") === 0) { // an older Chrome writes a PNG whatever the file's name",
+                "    ob_start();",
+                "    imagejpeg(imagecreatefromstring(\$image), null, 90);",
+                "    \$image = ob_get_clean();",
+                "}",
+            ), array("return \$image;")));
+        } elseif ($engine === "cloud") {
+            $body = array_merge($page, array(
+                "\$hub = new \\koolreport\\cloudexport\\ServiceHub(\$html);",
+                "\$file = \$hub->chromeHeadlessio(getenv(\"CHROMEHEADLESS_TOKEN\"))->settings(array(\"pageWaiting\" => \"networkidle0\"))->exportTo(\"$type\", array(\"fullPage\" => true));",
+                "return base64_decode(\$file->toBase64());",
+            ));
+        } else {
+            $body = $this->inFolder(array(
+                "\$file = \$this->export($view)->settings(array(\"useLocalTempFolder\" => \$dir, \"reportUrl\" => \"file://\$path/page.html\",",
+                "    // as wide as the paper",
+                "    \"viewMap\" => array(\"</head>\" => " . $this->export("$head</head>") . ")))->$type(array(\"width\" => $width));",
+                "return base64_decode(\$file->toBase64());",
+            ));
+        }
+        return "    /**\n     * The picture \"$name\" (its bytes): {$this->class}$code.view.php as one long page, made with " . static::engineNeeds($engine) . "\n     */\n"
+            . "    public function make$code()\n    {\n        " . implode("\n        ", $body) . "\n    }\n";
+    }
+
+    protected static function engineNeeds($engine)
+    {
+        $needs = array("phantomjs" => "PhantomJS (koolreport/export and its phantomjs binary)", "mpdf" => "mPDF (koolreport/printpdf)",
+            "cloud" => "chromeheadless.io (koolreport/cloudexport; the token in CHROMEHEADLESS_TOKEN)", "chrome" => "Chrome or Chromium on this server (its path in CHROME_PATH)");
+        return $needs[$engine];
+    }
+
+    /**
+     * PHP lines run with $dir, a temporary folder that also holds the page's scripts, by a method that removes it after them
+     */
+    protected function inFolder($lines)
+    {
+        $this->methods["inFolder"] = <<<'PHP'
+    /**
+     * Run a function with a folder for the page and its scripts: the engine reads them from disk, not from this web server
+     */
+    protected function inFolder($make)
+    {
+        $dir = str_replace("\\", "/", realpath(sys_get_temp_dir())) . "/report-" . bin2hex(random_bytes(8));
+        $path = ($dir[0] === "/" ? "" : "/") . $dir;
+        mkdir("$dir/assets", 0700, true);
+        $settings = $this->reportSettings;
+        $this->reportSettings["assets"] = array("path" => "$dir/assets", "url" => "$path/assets");
+        try {
+            return $make($dir, $path);
+        } finally {
+            $this->reportSettings = $settings;
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($files as $file) {
+                $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
+            }
+            @rmdir($dir);
+        }
+    }
+
+PHP;
+        return array_merge(array("return \$this->inFolder(function (\$dir, \$path) {"), array_map(function ($line) {
+            return "    " . $line;
+        }, $lines), array("});"));
+    }
+
+    /**
+     * The view of a PDF or picture: a whole HTML page with every row, without the form and links
+     */
+    protected function printView($name)
+    {
+        $spec = $this->spec;
+        $export = Exports::get($spec, $name);
+        $engine = $this->engineOf($export["type"]);
+        $boxes = array();
+        $code = array();
+        foreach ($engine === "chrome" && $export["type"] === "pdf" ? array("header", "footer") : array() as $key) {
+            $line = $this->printLine($name, $key, " counter(page) ", " counter(pages) ", "\$cssText");
+            if ($line !== null) {
+                $boxes[$key] = "@@$key@@";
+                $code["@@$key@@"] = "<?php echo $line; ?>";
+            }
+        }
+        $css = strtr(PrintMode::css(PrintMode::paper($export), $boxes, $engine), $code);
+        $out = "<?php\n/**\n * What the " . ($export["type"] === "pdf" ? "PDF" : "picture") . " \"$name\" of {$this->class} shows. Yours to change: styles, a cover page, other items.\n */\n"
+            . ($boxes ? "// Text as a CSS string: every character that is not a letter, digit or space as its code\n"
+                . "\$cssText = function (\$text) {\n    return \"\\\"\" . preg_replace_callback(\"/[^A-Za-z0-9 ]/u\", function (\$m) {\n"
+                . "        \$code = unpack(\"N\", mb_convert_encoding(\$m[0], \"UTF-32BE\", \"UTF-8\"));\n        return \"\\\\\" . dechex(\$code[1]) . \" \";\n"
+                . "    }, mb_convert_encoding(\$text, \"UTF-8\", \"UTF-8\")) . \"\\\"\";\n};\n" : "")
+            . "?>\n<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n$css</style>\n</head>\n<body>\n";
+        if (isset($spec["title"])) {
+            $out .= "<h1><?php echo htmlspecialchars(" . $this->textCode($spec["title"]) . "); ?></h1>\n";
+        }
+        foreach (PrintMode::layout($spec, $name) as $node) {
+            if (!PrintMode::onPaper($node, $engine)) {
+                continue;
+            }
+            $break = !empty($node["pageBreak"]) ? " print-page" : "";
+            if (!isset($node["row"])) {
+                $out .= $this->printNodeCode($node, "", "");
+                continue;
+            }
+            $cells = PrintMode::cells($node["row"], function ($child) use ($engine) {
+                return PrintMode::onPaper($child, $engine);
+            });
+            if (!$cells) {
+                continue;
+            }
+            $out .= $this->noteAndWhen($node, "<table class=\"print-row$break\"><tr class=\"print-row-line\">\n");
+            foreach ($cells as $cell) {
+                $out .= $this->printNodeCode($cell[1], PrintMode::cellTag($cell) . "\n", "</td>\n");
+            }
+            $out .= "</tr></table>\n" . (isset($node["when"]) ? "<?php endif; ?>\n" : "");
+        }
+        return $out . "</body>\n</html>\n";
+    }
+
+    protected function printNodeCode($node, $open, $close)
+    {
+        $class = isset($node["widget"]) ? Registry::widgetClass($node["widget"]) : null;
+        $tag = "<div class=\"" . PrintMode::itemClass($node) . "\">\n";
+        if ($class !== null) {
+            unset($node["drill"]);
+            $node = PrintMode::settings($class, $node);
+        }
+        return $this->layoutNodeCode($node, $open . $tag, "</div>\n" . $close);
+    }
+
+    // ---------------------------------------------------------------- the workbook
+
+    /**
+     * What makes the workbooks of an ejected report, the data stores' too: see Excel::write()
+     */
+    protected function excelMethod()
+    {
+        $exports = $this->exports();
+        $stores = isset($exports["xlsx"]) ? $exports["xlsx"] : array();
+        $columns = array();
+        foreach (array_keys($stores) as $store) {
+            $shown = SpecReport::exportColumnsOf($this->layout(), $store, true);
+            if ($shown) {
+                $columns[$store] = $shown;
+            }
+        }
+        $code = <<<'PHP'
+foreach ($this->dataStores as $data) {
+    $rows = $data->data();
+    foreach ($rows as $i => $row) {
+        $rows[$i] = array_map(array($this, "excelText"), $row);
+    }
+    $data->data($rows);
+    $meta = $data->meta();
+    foreach (isset($meta["columns"]) ? $meta["columns"] : array() as $key => $column) {
+        if (isset($column["type"]) && $column["type"] === "date" && !isset($column["format"])) {
+            $meta["columns"][$key]["format"] = "!Y-m-d"; // a day, without the time of now
+        }
+    }
+    $data->meta($meta);
+}
+// A text stays a text: "=1+1" in the data is no formula, "1e5" and "+84912345678" are no numbers
+$binder = \PhpOffice\PhpSpreadsheet\Cell\Cell::getValueBinder();
+\PhpOffice\PhpSpreadsheet\Cell\Cell::setValueBinder(new class extends \PhpOffice\PhpSpreadsheet\Cell\DefaultValueBinder {
+    public function bindValue(\PhpOffice\PhpSpreadsheet\Cell\Cell $cell, $value): bool
+    {
+        if (is_string($value) && !preg_match('/^-?(0|[1-9]\d{0,14})(\.\d+)?$/D', $value)) {
+            $cell->setValueExplicit($value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            return true;
+        }
+        return parent::bindValue($cell, $value);
+    }
+});
+$level = error_reporting(error_reporting() & ~E_DEPRECATED);
+$path = tempnam(sys_get_temp_dir(), "report");
+try {
+    $this->exportToExcel($content)->saveAs($path);
+@@AS    return file_get_contents($path);
+} finally {
+    unlink($path);
+    error_reporting($level);
+    \PhpOffice\PhpSpreadsheet\Cell\Cell::setValueBinder($binder);
+}
+PHP;
+        $as = array_intersect(array("ods", "xls"), array_column(array_values(Exports::all($this->spec)), "type"));
+        $code = str_replace("@@AS", $as ? "    if (\$type !== \"xlsx\") {\n        static::workbookAs(\$path, \$type);\n    }\n" : "", $code);
+        $code = implode("\n", array_map(function ($line) {
+            return $line === "" ? "" : "        " . $line;
+        }, explode("\n", $code)));
+        return ($stores ? "    /**\n     * A data store as an Excel workbook (its bytes), with the columns and formats it is shown with\n     */\n"
+            . "    public function excel(\$store)\n    {\n        \$columns = " . $this->export($columns, 2) . ";\n"
+            . "        return \$this->workbook(array(\"dataStores\" => array(\$store => isset(\$columns[\$store]) ? array(\"columns\" => \$columns[\$store]) : array())));\n    }\n\n" : "")
+            . "    /**\n     * An Excel workbook (its bytes) of a view, or of data stores\n     */\n"
+            . "    protected function workbook(\$content" . ($as ? ", \$type = \"xlsx\"" : "") . ")\n    {\n$code\n    }\n\n"
+            . "    /**\n     * koolreport/excel runs a value such as {\"excelWidget\": true, \"type\": \"image\", ...}: from the data, it is a text\n     */\n"
+            . "    protected function excelText(\$value)\n    {\n"
+            . "        \$run = is_string(\$value) && strpos(ltrim(\$value), \"{\") === 0 && isset(((array)json_decode(\$value, true))[\"excelWidget\"]);\n"
+            . "        return \$run ? \"'\" . \$value : \$value;\n    }\n";
+    }
+
+    /**
+     * The workbook as a view of koolreport/excel: a <div sheet-name> per sheet, a <div> per block. See Excel::plan()
+     */
+    protected function excelView($name)
+    {
+        $title = isset($this->spec["title"]) ? $this->textCode($this->spec["title"]) : "\"\"";
+        $out = "<?php\n/**\n * The Excel workbook \"$name\" of {$this->class}: a top-level <div sheet-name> per sheet, a <div> per block in it.\n"
+            . " * Yours to change: other sheets, columns, styles (\"excelStyle\") or charts.\n */\n?>\n"
+            . "<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"title\" content=\"<?php echo htmlspecialchars($title); ?>\">\n</head>\n<body>\n";
+        foreach (Excel::book($this->spec, $name) as $sheet) {
+            $out .= $sheet["blocks"] ? $this->sheetCode($sheet) : "";
+        }
+        return $out . "</body>\n</html>\n";
+    }
+
+    protected function excelFormatMethod()
+    {
+        return "    /**\n     * A column's number format in Excel, from the settings of the data and those it is shown with\n     */\n"
+            . "    protected function excelFormat(\$store, \$column, \$settings = array())\n    {\n"
+            . "        \$columns = \$this->dataStore(\$store)->meta()[\"columns\"];\n"
+            . "        \$f = \$settings + (isset(\$columns[\$column]) ? \$columns[\$column] : array()) + array(\"prefix\" => \"\", \"suffix\" => \"\", \"decimals\" => 0);\n"
+            . "        if (isset(\$f[\"excelFormatCode\"])) {\n            return \$f[\"excelFormatCode\"];\n        }\n"
+            . "        \$decimals = \$f[\"decimals\"] > 0 ? \".\" . str_repeat(\"0\", \$f[\"decimals\"]) : \"\";\n"
+            . "        return '\"' . \$f[\"prefix\"] . '\"#,##0' . \$decimals . '\"' . \$f[\"suffix\"] . '\"';\n    }\n";
+    }
+
+    /**
+     * The size of a block, array(columns, rows), as numbers, or as PHP code when it depends on the data
+     */
+    protected function blockSize($block)
+    {
+        $node = $block["node"];
+        $store = isset($block["store"]) ? "\$this->dataStore(" . $this->export($block["store"]) . ")" : null;
+        switch ($block["kind"]) {
+        case "text":
+            return array(isset($node["width"]) ? $node["width"] : Excel::TEXT_WIDTH, 1);
+        case "inputs":
+            return array(2, count($node["inputs"]));
+        case "chart":
+            return array(isset($node["width"]) ? $node["width"] : Excel::CHART_WIDTH, isset($node["height"]) ? $node["height"] : Excel::CHART_HEIGHT);
+        case "figures":
+            $whens = array_filter(array_column($node["figures"], "when"));
+            return array(array_filter(array_column($node["figures"], "baseValue"), "is_scalar") ? 4 : 2, $whens ? "count(\$figures) + 1" : count($node["figures"]) + 1);
+        case "table":
+            $more = empty($node["showFooter"]) ? 1 : 2;
+            return array($block["columns"] !== null ? count($block["columns"]) : "count({$store}->meta()[\"columns\"])",
+                (isset($node["limit"]) ? "min({$node["limit"]}, {$store}->count())" : "{$store}->count()") . " + $more");
+        }
+        return array("\$size[0]", "\$size[1]");
+    }
+
+    /**
+     * The cells of each block of a sheet, as text when they are the same whatever the data; else null: the page works
+     * them out with excelAt()
+     */
+    protected function fixedCells($blocks)
+    {
+        $placer = new ExcelPlacer();
+        $cells = array();
+        $open = false;   // a block whose size is only known with the data has been placed
+        foreach ($blocks as $j => $block) {
+            if (count($blocks) > 1 && (isset($block["node"]["when"]) || (isset($block["node"]["figures"]) && !array_filter($block["node"]["figures"], function ($f) { return !isset($f["when"]); })))) {
+                return null;
+            }
+            list($columns, $rows) = $this->blockSize($block);
+            $last = isset($blocks[$j - 1]) ? $this->blockSize($blocks[$j - 1]) : null;
+            if ($last !== null && !($block["place"] === "right" ? is_int($last[0]) : ($block["place"] === "under" ? is_int($last[1]) : !$open))) {
+                return null;
+            }
+            $open = $open || !is_int($rows);
+            $cells[] = $placer->at($block["place"], is_int($columns) ? $columns : 1, is_int($rows) ? $rows : 1, in_array($block["kind"], array("text", "chart"), true));
+        }
+        return $cells;
+    }
+
+    protected function sheetCode($sheet)
+    {
+        $blocks = $sheet["blocks"];
+        $cells = $this->fixedCells($blocks);
+        if ($cells === null) {
+            $this->methods["excelPlace"] = "    protected \$excelLast;\n    protected \$excelBottom;\n\n" . ExcelPlacer::source(array("excelSheet", "excelAt", "excelLetters"));
+        }
+        $sized = Excel::sizesColumns($blocks);
+        $whens = array();
+        $body = "";
+        foreach ($blocks as $j => $block) {
+            $node = $block["node"];
+            $when = isset($node["when"]) ? $this->whenCode($node["when"]) : null;
+            if ($block["kind"] === "figures" && !array_filter($node["figures"], function ($f) { return !isset($f["when"]); })) {
+                $any = "(" . implode(") || (", array_unique(array_map(function ($f) { return $this->whenCode($f["when"]); }, $node["figures"]))) . ")";
+                $when = $when === null ? substr_count($any, ") || (") ? $any : substr($any, 1, -1) : "$when && ($any)";
+            }
+            $whens[] = $when;
+            $range = in_array($block["kind"], array("text", "chart"), true);
+            if ($cells !== null) {
+                $at = $cells[$j];
+            } else {
+                list($columns, $rows) = $this->blockSize($block);
+                $at = "<?php echo \$this->excelAt(" . $this->export($block["place"]) . ", $columns, $rows" . ($range ? ", true" : "") . "); ?>";
+            }
+            $code = $this->blockCode($block, $at, $cells === null, $sized);
+            $body .= $when === null || count($blocks) === 1 ? $code : "<?php if ($when): ?>\n$code<?php endif; ?>\n";
+        }
+        $wide = false;
+        foreach ($blocks as $block) {
+            $wide = $wide || ($sized && isset($block["settings"]["columns"]) && array_filter(array_column($block["settings"]["columns"], "width")));
+        }
+        if ($sized) {
+            $body .= $this->widthsCode($wide);
+        }
+        $guard = in_array(null, $whens, true) ? null : array_values(array_unique($whens));
+        $guard = $guard === null ? null : (count($guard) > 1 ? "(" . implode(") || (", $guard) . ")" : $guard[0]);
+        return ($guard === null ? "" : "<?php if ($guard): ?>\n") . "<div sheet-name=\"" . htmlspecialchars($sheet["name"]) . "\">\n"
+            . ($cells === null ? "<?php \$this->excelSheet(); // the cells below follow from the rows there are ?>\n" : "")
+            . ($wide ? "<?php \$widths = array(); // column => its width ?>\n" : "") . $body . "</div>\n" . ($guard === null ? "" : "<?php endif; ?>\n");
+    }
+
+    /**
+     * One block: its <div> at $at with the widget in it
+     */
+    protected function blockCode($block, $at, $placed, $sized)
+    {
+        $node = $block["node"];
+        $widget = "\\koolreport\\excel\\";
+        if ($block["kind"] === "text") {
+            $style = Excel::style($node);
+            return "<div range=\"$at\"><?php {$widget}Text::create(array(\"text\" => " . $this->textCode($node["text"])
+                . ($style === null ? "" : ", \"excelStyle\" => " . $this->export($style)) . ")); ?></div>\n";
+        }
+        if ($block["kind"] === "inputs") {
+            return $this->inputsCode($node, $at, $placed);
+        }
+        if ($block["kind"] === "figures") {
+            return $this->figuresCode($node, $at, $sized);
+        }
+        $store = "\$this->dataStore(" . $this->export($block["store"]) . ")";
+        if ($block["kind"] === "chart") {
+            $lines = array($block["own"] !== null ? "    \"excelDataSource\" => \"{$block["own"]}\", // the cells of the table on this sheet" : "    \"dataSource\" => $store,");
+            if ($block["own"] === null && $block["columns"] !== null) {
+                $lines[] = "    \"columns\" => " . $this->export($block["columns"], 1) . ",";
+            }
+            $lines[] = "    \"title\" => " . (isset($node["title"]) ? $this->textCode($node["title"]) : "\"\"") . ",";
+            foreach (Excel::chartSettings($block) as $key => $value) {
+                $lines[] = "    " . $this->export($key) . " => " . $this->export($value) . "," . ($key === "yAxis" ? " // the first bar on top" : "");
+            }
+            $code = "{$widget}{$block["type"]}::create(array(\n" . implode("\n", $lines) . "\n));";
+            if (!$placed) {
+                return "<?php if ({$store}->count()): ?>\n<div range=\"$at\">\n<?php\n$code\n?>\n</div>\n<?php endif; ?>\n";
+            }
+            // its place is kept when there is nothing to draw
+            $call = str_replace(array("<?php echo ", "; ?>"), "", $at);
+            return "<?php \$range = $call; ?>\n<?php if ({$store}->count()): ?>\n<div range=\"<?php echo \$range; ?>\">\n<?php\n$code\n?>\n</div>\n<?php endif; ?>\n";
+        }
+        $pivot = $block["kind"] === "pivot";
+        $lines = $pivot ? array() : array("    \"name\" => \"{$block["name"]}\",");
+        $lines[] = isset($block["settings"]["sorting"]) ? "    \"dataSource\" => clone $store, // sorted here only: the charts keep the order of the data" : "    \"dataSource\" => $store,";
+        foreach ($block["settings"] as $key => $value) {
+            if ($key !== "columns") {
+                $lines[] = "    " . $this->export($key) . " => " . $this->export($value, 1) . "," . ($key === "paging" ? " // the first rows only" : "");
+                continue;
+            }
+            $cols = array();
+            foreach ($value as $column => $set) {
+                if ($sized) {
+                    unset($set["width"]);   // widthsCode()
+                }
+                if (isset($block["footers"][$column])) {
+                    unset($set["footer"]);
+                    $cols[] = "        " . $this->export($column) . " => " . $this->openArray($set, 2) . "\"footer\" => function (\$store) {\n"
+                        . "            return \$store->{$block["footers"][$column][0]}(" . $this->export($column) . ") ?: \"0.0\"; // an empty footer is left out\n        }),";
+                } else {
+                    $cols[] = "        " . $this->export($column) . " => " . $this->export($set, 2) . ",";
+                }
+            }
+            $lines[] = "    \"columns\" => array(\n" . implode("\n", $cols) . "\n    ),";
+        }
+        $styles = array();
+        if (!$pivot && $block["footers"]) {
+            $this->methods["excelFormat"] = $this->excelFormatMethod();
+            $styles[] = "\"footer\" => function (\$column) {\n        \$footers = " . $this->export(array_map(function ($f) { return $f[1]; }, $block["footers"]), 2) . ";\n"
+                . "        return isset(\$footers[\$column]) ? array(\"formatCode\" => \$this->excelFormat(" . $this->export($block["store"]) . ", \$column, \$footers[\$column])) : array();\n    }";
+        }
+        if (isset($node["header"]) && ($style = Excel::style($node["header"])) !== null) {
+            $styles[] = "\"header\" => function () {\n        return " . $this->export($style, 2) . ";\n    }";
+        }
+        if ($pivot) {
+            $this->methods["excelFormat"] = $this->excelFormatMethod();
+            $lines[] = "    // numbers, not their texts, in the format of their measure\n    \"map\" => array(\"dataCell\" => function (\$value) {\n        return \$value;\n    }),";
+            $styles[] = "\"dataCell\" => function (\$value, \$cell) {\n"
+                . "        return array(\"formatCode\" => \$this->excelFormat(" . $this->export($block["store"]) . ", \$cell[\"fieldName\"]));\n    }";
+        }
+        if ($styles) {
+            $lines[] = "    \"excelStyle\" => array(" . implode(", ", $styles) . "),";
+        }
+        if ($sized) {
+            $lines[] = "    \"columnAutoSize\" => false, // done for the whole sheet, below";
+        }
+        $size = "";
+        if ($pivot && $placed) {
+            $this->methods["excelPivotSize"] = ExcelPlacer::source(array("excelPivotSize"));
+            $size = "<?php \$size = \$this->excelPivotSize($store, " . $this->export($block["settings"]) . ($node["widget"] === "PivotMatrix" ? ", true" : "") . "); ?>\n";
+        }
+        $widths = "";
+        foreach ($sized && isset($block["settings"]["columns"]) ? array_values($block["settings"]["columns"]) : array() as $i => $set) {
+            if (isset($set["width"])) {
+                $widths .= "\$widths[" . ($placed ? "\$this->excelLast[0] + " . ($i - 1) : ExcelPlacer::split($at)[0] - 1 + $i) . "] = array(\"width\" => " . $this->export($set["width"]) . ");\n";
+            }
+        }
+        return "$size<div cell=\"$at\">\n<?php\n$widget{$node["widget"]}::create(array(\n" . implode("\n", $lines) . "\n));\n$widths?>\n</div>\n";
+    }
+
+    protected function inputsCode($node, $at, $placed)
+    {
+        $out = $placed ? "<?php " . str_replace(array("<?php echo ", "; ?>"), "", $at) . "; list(\$column, \$row) = \$this->excelLast; ?>\n" : "";
+        $placer = new ExcelPlacer();
+        foreach ($node["inputs"] as $i => $name) {
+            $def = $this->defs[$name];
+            foreach (array(isset($def["label"]) ? $this->export($def["label"]) : $this->export($name), $this->displayCode($name, $def)) as $k => $text) {
+                $cell = $placed ? "<?php echo \$this->excelLetters(\$column" . ($k ? " + 1" : "") . ") . " . ($i ? "(\$row + $i)" : "\$row") . "; ?>"
+                    : $placer->beside($at, $k, $i);
+                $out .= "<div cell=\"$cell\"><?php \\koolreport\\excel\\Text::create(array(\"text\" => $text)); ?></div>\n";
+            }
+        }
+        return $out;
+    }
+
+    protected function figuresCode($node, $at, $sized)
+    {
+        $code = "\$figures = array();\n";
+        $based = (bool)array_filter(array_column($node["figures"], "baseValue"), "is_scalar");
+        foreach ($node["figures"] as $figure) {
+            $read = array();
+            foreach (array("value", "baseValue") as $key) {
+                $value = isset($figure[$key]) ? $figure[$key] : null;
+                $read[$key] = isset($figure["data"]) && is_string($value) && !is_numeric($value)
+                    ? "\$this->dataStore(" . $this->export($figure["data"]) . ")->get(0, " . $this->export($value) . ")" : $this->export($value);
+            }
+            $name = isset($figure["title"]) ? $figure["title"] : (string)$figure["value"];
+            $row = "\$figures[] = array(\"title\" => " . (strpos($name, "{") === false ? $this->export($name) : "\$this->excelText(" . $this->textCode($name) . ")")
+                . ", \"value\" => {$read["value"]}, \"base\" => {$read["baseValue"]}, \"format\" => " . $this->export(Excel::numberCode(isset($figure["format"]) ? $figure["format"] : array())) . ");";
+            $code .= isset($figure["when"]) ? "if (" . $this->whenCode($figure["when"]) . ") {\n    $row\n}\n" : "$row\n";
+        }
+        if ($based) {
+            $code .= "foreach (\$figures as \$i => \$figure) {\n    \$both = is_numeric(\$figure[\"value\"]) && is_numeric(\$figure[\"base\"]) && \$figure[\"base\"] != 0;\n"
+                . "    \$figures[\$i][\"change\"] = \$both ? (\$figure[\"value\"] - \$figure[\"base\"]) / \$figure[\"base\"] : null;\n}\n";
+        }
+        $columns = "        \"title\" => array(\"label\" => \"Figure\", \"type\" => \"unknown\"),\n        \"value\" => array(\"label\" => \"Value\", \"type\" => \"unknown\"),\n"
+            . ($based ? "        \"base\" => array(\"label\" => \"Compared to\", \"type\" => \"unknown\"),\n        \"change\" => array(\"label\" => \"Change\", \"type\" => \"unknown\"),\n" : "");
+        return "<?php\n$code?>\n<?php if (\$figures): ?>\n<div cell=\"$at\">\n<?php\n\\koolreport\\excel\\Table::create(array(\n    \"dataSource\" => \$figures,\n"
+            . "    \"columns\" => array(\n$columns    ),\n    \"excelStyle\" => array(\"cell\" => function (\$column, \$value, \$figure) {\n"
+            . "        if (\$column === \"title\" || !is_numeric(\$value)) {\n            return array();\n        }\n"
+            . "        return array(\"formatCode\" => " . ($based ? "\$column === \"change\" ? \"0.00%\" : " : "") . "\$figure[\"format\"]);\n    }),\n"
+            . ($sized ? "    \"columnAutoSize\" => false, // done for the whole sheet, below\n" : "") . "));\n?>\n</div>\n<?php endif; ?>\n";
+    }
+
+    /**
+     * The table of no rows that sizes the columns of a sheet: see Excel::sizesColumns()
+     */
+    protected function widthsCode($wide)
+    {
+        if (!$wide) {
+            return "<div><?php // columns as wide as what is in them: a table of no rows does it for the whole sheet\n"
+                . "\\koolreport\\excel\\Table::create(array(\"dataSource\" => array(), \"showHeader\" => false, \"columns\" => array_fill(0, 50, array()))); ?></div>\n";
+        }
+        return "<div><?php // the columns' widths, for the whole sheet: a table of no rows does it\n\\koolreport\\excel\\Table::create(array(\"dataSource\" => array(), \"showHeader\" => false, "
+            . "\"columns\" => array_replace(array_fill(0, 50, array()), \$widths))); ?></div>\n";
+    }
+
     // ---------------------------------------------------------------- the view
 
     protected function view()
@@ -860,6 +1570,9 @@ class Ejector
             }
         }
         foreach ($layout as $node) {
+            if (isset($node["only"]) && $node["only"] === "print") {
+                continue;
+            }
             if (!isset($node["row"])) {
                 $out .= $this->layoutNodeCode($node);
                 continue;
@@ -867,6 +1580,9 @@ class Ejector
             $out .= $this->noteAndWhen($node, "<div class=\"koolreport-spec-row\">\n");
             $spans = Registry::rowSpans($node["row"]);
             foreach ($node["row"] as $j => $child) {
+                if (isset($child["only"]) && $child["only"] === "print") {
+                    continue;
+                }
                 $out .= $this->layoutNodeCode($child, SpecReport::cellTag($spans[$j]) . "\n", "</div>\n");
             }
             $out .= "</div>\n" . (isset($node["when"]) ? "<?php endif; ?>\n" : "");
@@ -916,16 +1632,16 @@ class Ejector
         if (isset($node["extension"])) {
             $method = $this->varName("layout_" . $node["extension"]);
             $impl = $this->options["extensions"]["layout"][$node["extension"]];
-            $this->methods[] = "    /**\n     * The layout section \"{$node["extension"]}\", registered in PHP with SpecReport" . $this->sourceNote($impl) . "\n     */\n"
+            $this->methods[$method] = "    /**\n     * The layout section \"{$node["extension"]}\", registered in PHP with SpecReport" . $this->sourceNote($impl) . "\n     */\n"
                 . "    public function $method(\$node)\n    {\n        \$section = " . $this->closureSource($impl, 8) . ";\n        ob_start();\n"
                 . "        \$returned = \$section(\$this, \$node);\n        return ob_get_clean() . (is_string(\$returned) ? \$returned : \"\");\n    }\n";
             $out .= "<?php echo \$this->$method(" . $this->export($node, 1) . "); ?>\n";
         } elseif (isset($node["export"])) {
             $links = array();
-            foreach ((array)$node["data"] as $store) {
+            foreach (isset($node["data"]) ? (array)$node["data"] : array(null) as $store) {
                 foreach ((array)$node["export"] as $format) {
-                    $text = SpecReport::downloadText($node, $format, $store);
-                    $links[] = "<a href=\"?<?php echo htmlspecialchars(http_build_query(array_merge(\$_GET, " . $this->export(array("__export" => $format, "__export_data" => $store)) . "))); ?>\">"
+                    $text = Exports::text($this->spec, $node, $format, $store);
+                    $links[] = "<a href=\"?<?php echo htmlspecialchars(http_build_query(array_merge(\$_GET, " . $this->export(array("__export" => $format) + ($store === null ? array() : array("__export_data" => $store))) . "))); ?>\">"
                         . htmlspecialchars($text) . "</a>";
                 }
             }
@@ -989,8 +1705,7 @@ class Ejector
                     if (is_array($colSettings) && isset($colSettings["format"]) && is_string($colSettings["format"])) {
                         $format = $colSettings["format"];
                         unset($colSettings["format"]);
-                        $code = substr($this->export($colSettings, 2), 0, -1);
-                        $code = ($code === "array(" ? "array(" : $code . ($colSettings ? ", " : "")) . "\"formatValue\" => " . $this->formatClosure($format) . ")";
+                        $code = $this->openArray($colSettings, 2) . "\"formatValue\" => " . $this->formatClosure($format) . ")";
                         $cols[] = "        " . $this->export($col) . " => $code, // $format";
                     } else {
                         $cols[] = "        " . $this->export($col) . " => " . $this->export($colSettings, 2) . ",";
@@ -1082,10 +1797,10 @@ class Ejector
             }
             $code = substr($this->export($settings, 1), 0, -1);
             if ($data !== null) {
-                $code .= ", \"dataStore\" => $data";
+                $code = $this->openArray($settings, 1) . "\"dataStore\" => $data";
             }
             if ($isParent) {
-                $code .= ", \"clientEvents\" => array(\"change\" => \"function () { this.form.submit(); }\")";
+                $code = ($data !== null ? "$code, " : $this->openArray($settings, 1)) . "\"clientEvents\" => array(\"change\" => \"function () { this.form.submit(); }\")";
             }
             $out .= "<label>" . htmlspecialchars($label) . "</label>\n<?php \\koolreport\\inputs\\$widget::create($code)); ?>\n";
         }
@@ -1234,6 +1949,16 @@ class Ejector
             }
         }
         return "";
+    }
+
+    /**
+     * An array as PHP code left open for more items: "array(", or its items and the comma after the last one. Written
+     * over several lines, export() has put that comma already.
+     */
+    protected function openArray($value, $level)
+    {
+        $code = $value ? rtrim(substr($this->export($value, $level), 0, -1)) : "array(";
+        return $code . (!$value ? "" : (substr($code, -1) === "," ? " " : ", "));
     }
 
     /**

@@ -6,7 +6,7 @@
  * - the reference blocks of docs/SPEC.md, between <!-- spec:NAME:start --> and <!-- spec:NAME:end --> markers.
  *
  * Besides standard keywords the schema carries "x-" keywords, which JSON Schema validators ignore:
- * x-process (the KoolReport process of a step or join), x-phrases (words for each value of an enum, used by the
+ * x-kind (what an Excel block is), x-process (the KoolReport process of a step or join), x-phrases (words for each value of an enum, used by the
  * explanation and the docs), x-labels, x-controls, x-prefixes, x-names, and x-doc / x-doc-also / x-example / x-rows
  * (the docs table cells). In x-doc, {codes:NAME} is the list NAME as `a` `b` and {list:NAME} as a b.
  *
@@ -79,6 +79,30 @@ foreach ($def('$defs/store')["oneOf"] as $form) {
     $storeKeys = array_merge($storeKeys, array_keys($form["properties"]));
 }
 
+$excelBlocks = array();
+$excelWidgets = array();
+$blockRows = array();
+foreach ($def('$defs/excelBlock')["oneOf"] as $form) {
+    $kind = $form["x-kind"];
+    $excelBlocks[$kind] = array_keys($form["properties"]);
+    if (isset($form["properties"]["widget"])) {
+        $excelWidgets += array_fill_keys($form["properties"]["widget"]["enum"], $kind);
+    }
+    $blockRows[] = array($kind, $form["x-example"]);
+}
+
+// The files of "exports": type => its label, and the keys each type takes
+$exportTypes = array();
+$exportKeys = array();
+$exportRows = array();
+foreach ($def("properties/exports/additionalProperties/oneOf") as $form) {
+    $type = $form["properties"]["type"];
+    $exportTypes += $mapped($type["enum"], $type["x-labels"], "export type x-labels");
+    $exportKeys += array_fill_keys($type["enum"], array_keys($form["properties"]));
+    $exportRows[] = array("`" . implode("`, `", $type["enum"]) . "`", $form["x-example"], "`" . implode("`, `", array_diff(array_keys($form["properties"]), array("type"))) . "`");
+}
+$pdf = "properties/exports/additionalProperties/oneOf/0/properties";
+
 $vocabulary = array(
     "VERSIONS" => $def("properties/version")["enum"],
     "TOP_KEYS" => array_keys($def("properties")),
@@ -95,8 +119,25 @@ $vocabulary = array(
     "TIME_BUCKETS" => $bucket["enum"],
     "BUCKET_PHRASES" => $mapped($bucket["enum"], $bucket["x-phrases"], "time bucket x-phrases"),
     "CASES" => $steps["textCase"]["propertyNames"]["enum"],
-    "EXPORT_FORMATS" => $mapped($export["enum"], $export["x-labels"], "export format x-labels"),
+    // What a download of a data store can be; and the files of "exports", by type
+    "EXPORT_FORMATS" => $export["x-labels"],
+    "EXPORT_TYPES" => $exportTypes,
+    "EXPORT_KEYS" => $exportKeys,
+    "EXPORT_NAME" => $def("properties/exports/propertyNames/pattern"),
+    "DELIMITERS" => $def("properties/exports/additionalProperties/oneOf/3/properties/delimiter")["enum"],
     "DRILL_KEYS" => array_keys($widget["drill"]["properties"]),
+    "PAPERS" => $def("$pdf/paper")["enum"],
+    "ORIENTATIONS" => $def("$pdf/orientation")["enum"],
+    "MARGIN_PATTERN" => $def("$pdf/margin")["pattern"],
+    "ONLY" => $def('$defs/only')["enum"],
+    // The blocks of an Excel sheet: the keys each kind takes, by its first key or its widgets
+    "EXCEL_BLOCKS" => $excelBlocks,
+    "EXCEL_WIDGETS" => $excelWidgets,
+    "EXCEL_COLUMN_KEYS" => array_keys($def('$defs/excelColumn/properties')),
+    "EXCEL_FIGURE_KEYS" => array_keys($oneOf('$defs/excelBlock', "figures")["properties"]["figures"]["items"]["properties"]),
+    "EXCEL_FORMAT_KEYS" => array_keys($oneOf('$defs/excelBlock', "figures")["properties"]["figures"]["items"]["properties"]["format"]["properties"]),
+    "EXCEL_PLACES" => $def('$defs/excelPlace')["enum"],
+    "EXCEL_LEGENDS" => end($def('$defs/excelBlock')["oneOf"])["properties"]["legend"]["enum"],
     "WIDGET_PREFIXES" => $widget["widget"]["x-prefixes"],
     "WIDGET_NAMES" => $widget["widget"]["x-names"],
     // Keys of a widget node that are the spec's own; every other key is a setting of the widget
@@ -212,6 +253,8 @@ $blocks = array(
     "steps" => $table(array("step", "shape"), $rows($steps, " / ")),
     "params" => $table(array("key", "what"), $rows($param, ", ")),
     "nodes" => $table(array("node", "example"), $nodes),
+    "exports" => $table(array("type", "example", "takes"), $exportRows),
+    "excel" => $table(array("block", "example"), $blockRows),
     "widgets" => wordwrap("Widget names: $names, or `prefix.ClassName` with the prefixes $prefixes (e.g. `google.ColumnChart`, "
         . "`chartjs.LineChart`, `apexcharts.DonutChart`, `datagrid.DataTables`, `pivot.PivotTable`). A full `koolreport\\...` "
         . "class name also works. Pro widgets need their package installed.", 114) . "\n",

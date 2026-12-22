@@ -24,6 +24,9 @@
  *       ),
  *       "explain" => false,             // true: "how this report works" and, under each widget,
  *                                       // "how was this computed" (queries, bound values, row counts)
+ *       "export" => array("pdf" => array(    // how the PDF download is made (see Pdf)
+ *           "engine" => "phantomjs",          //   or "chrome" ("binary"), "mpdf" (no charts), "cloud" ("token")
+ *       )),
  *       "limits" => null,               // array("rows" => 100000, "seconds" => 20) by default in strict mode,
  *                                       //   none otherwise: the run stops with a LimitException when a source,
  *                                       //   a join or a data store has more rows, or the report runs longer;
@@ -52,6 +55,8 @@ use koolreport\core\Utility;
 
 class SpecReport extends \koolreport\KoolReport
 {
+    use ExcelPlace;
+
     protected $spec;
     protected $specOptions;
     /**
@@ -64,6 +69,33 @@ class SpecReport extends \koolreport\KoolReport
      * count (see lineage())
      */
     protected $lineage = array();
+
+    /**
+     * While printHtml() renders: array("engine" => ..., "boxes" => ...), else null
+     */
+    protected $printing;
+
+    /**
+     * While an Excel file is made: koolreport/excel's handler, which its widgets look for here
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public $excelExportHandler;
+
+    /**
+     * Where the last workbook has its blocks, for editors: list of array("sheet" => name, "path" => the block in the spec,
+     * "kind", "range" => cells)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public $excelBlocks = array();
+
+    /**
+     * The export the workbook is made for
+     *
+     * @var string|null
+     */
+    protected $excelName;
 
     /**
      * @param array|string $spec    The spec: an array, a JSON string, or a .json/.yaml file path
@@ -80,6 +112,7 @@ class SpecReport extends \koolreport\KoolReport
         }
         $this->specOptions = $options;
         static::limitsOf($options);   // a wrong "limits" option is an error before anything runs
+        Pdf::options($options);       // and so is a wrong "export"
         $this->viewDir = __DIR__;
         if (isset($options["__params"])) {
             // a run of the stores that list a param's choices (see resolveChoices)
@@ -534,6 +567,9 @@ class SpecReport extends \koolreport\KoolReport
         if (is_bool($view)) {
             $return = $view;
         }
+        if ($this->excelExportHandler !== null) {   // the workbook's page (SpecExcel.view.php), asked for by the handler
+            return parent::render($view, $return);
+        }
         // An export link was followed: send the file instead of the page and end the request.
         // (A page that prints HTML before render() calls sendExport() first.)
         if (!$return && $this->exportRequest() !== null) {
@@ -549,8 +585,8 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * The export the URL asks for (?__export=csv&__export_data=orders), if a shown export node offers
-     * it: array(format, store), else null
+     * The export the URL asks for, if a shown export node offers it: array(format, store) for ?__export=csv&__export_data=orders,
+     * array(name, null) for ?__export=pdf-1, else null
      *
      * @return array|null
      *
@@ -561,12 +597,12 @@ class SpecReport extends \koolreport\KoolReport
         $query = $this->requestValues();
         $format = Utility::get($query, "__export");
         $store = Utility::get($query, "__export_data");
-        if (!is_string($format) || !is_string($store)) {
+        if (!is_string($format) || ($store !== null && !is_string($store))) {
             return null;
         }
         foreach (Registry::layoutNodes(Utility::get($this->spec, "layout", array())) as $node) {
             if (isset($node["export"]) && $this->visible($node) && in_array($format, (array)$node["export"], true)
-                && in_array($store, (array)Utility::get($node, "data", array()), true)
+                && ($store === null ? !isset($node["data"]) : in_array($store, (array)Utility::get($node, "data", array()), true))
             ) {
                 return array($format, $store);
             }
@@ -601,52 +637,153 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * A data store as a file, with the columns and labels it is shown with
+     * The report as a file: one of the spec's "exports", or a data store with the columns and labels it is shown with
      *
-     * @param string $format "csv" (built in) or "xlsx" (KoolReport Pro: koolreport/excel)
-     * @param string $store  The data store
+     * @param string      $name  The name of an export (exportFile("pdf-1")); its PDF or picture is made by the engine of the option
+     *                           "export", a workbook by KoolReport Pro (koolreport/excel), csv and json are built in. With a store, a format: "csv" (built in)
+     *                           or "xlsx" (koolreport/excel)
+     * @param string|null $store The data store
      *
      * @return array array("name" => file name, "type" => media type, "content" => bytes)
-     * @throws SpecException When xlsx is asked without koolreport/excel
+     * @throws SpecException When the format needs a package that is not installed, or the PDF engine fails
      */
-    public function exportFile($format, $store)
+    public function exportFile($name, $store = null)
     {
-        $columns = $this->exportColumns($store);
-        $name = $store . "-" . date("Y-m-d");
-        if ($format === "xlsx") {
-            if (!class_exists("koolreport\\excel\\ExportHandler")) {
-                throw new SpecException("Export to Excel needs KoolReport Pro (package koolreport/excel): https://www.koolreport.com/pro");
-            }
-            $settings = array();
-            foreach ($columns as $key => $label) {
-                $settings[$key] = array("label" => $label);
-            }
-            $handler = new \koolreport\excel\ExportHandler($this, $this->dataStores);
-            $tmp = tempnam(sys_get_temp_dir(), "krspec");
-            $handler->exportToExcel(array("dataStores" => array($store => array("columns" => $settings))))->saveAs($tmp);
-            $content = file_get_contents($tmp);
-            unlink($tmp);
-            return array("name" => "$name.xlsx", "type" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content" => $content);
+        if ($store === null) {
+            $export = Exports::get($this->spec, $name);
+            $type = $export["type"];
+            $file = Exports::fileName($export, isset($this->spec["title"]) ? $this->specParams->interpolate($this->spec["title"]) : "") . "-" . date("Y-m-d") . ".$type";
+            $content = Exports::onPaper($export) ? Pdf::make($this, $name, Pdf::options($this->specOptions, $type))
+                : (Exports::isData($export) ? $this->dataFile($name, $export) : $this->workbook($name));
+            return array("name" => $file, "type" => Exports::mediaType($type), "content" => $content);
         }
-        $out = fopen("php://temp", "w+");
-        fwrite($out, "\xEF\xBB\xBF"); // UTF-8 byte order mark, so spreadsheet programs read accents right
-        fputcsv($out, array_values($columns), ",", "\"", "\\");
-        foreach ($this->dataStore($store)->data() as $row) {
-            $line = array();
-            foreach (array_keys($columns) as $key) {
-                $value = isset($row[$key]) ? $row[$key] : "";
-                // a text that a spreadsheet would run as a formula is written as text
-                if (is_string($value) && $value !== "" && strpos("=+-@\t\r", $value[0]) !== false) {
-                    $value = "'" . $value;
+        if (!isset(Vocabulary::EXPORT_FORMATS[$name])) {
+            throw new SpecException("A data store can be downloaded as: " . implode(", ", array_keys(Vocabulary::EXPORT_FORMATS)));
+        }
+        $file = $store . "-" . date("Y-m-d");
+        if ($name === "xlsx") {
+            return array("name" => "$file.xlsx", "type" => Excel::TYPES["xlsx"], "content" => $this->workbook(null, $store));
+        }
+        return array("name" => "$file.csv", "type" => DataFile::TYPES["csv"], "content" => DataFile::csvText($this->dataStore($store)->data(), $this->exportColumns($store)));
+    }
+
+    /**
+     * An export of the type csv or json: the rows of its data store
+     */
+    protected function dataFile($name, $export)
+    {
+        $store = $this->dataStore($export["data"]);
+        $columns = Exports::columns($export);
+        $known = Utility::get($store->meta(), "columns", array());
+        $unknown = $columns === null || !$known ? array() : array_diff(array_keys($columns), array_keys($known));
+        if ($unknown) {
+            throw new SpecException("The export \"$name\": the data \"" . $export["data"] . "\" has no column \"" . reset($unknown) . "\"; it has: " . implode(", ", array_keys($known)));
+        }
+        $columns = $columns === null ? $this->exportColumns($export["data"]) : $columns;
+        return $export["type"] === "json" ? DataFile::jsonText($store->data(), $columns)
+            : DataFile::csvText($store->data(), $columns, isset($export["delimiter"]) ? $export["delimiter"] : ",", !isset($export["header"]) || $export["header"]);
+    }
+
+    /**
+     * An Excel workbook: an export (see Excel), or a data store
+     */
+    protected function workbook($name, $store = null)
+    {
+        if (!class_exists("koolreport\\excel\\ExportHandler")) {
+            throw new SpecException("Export to Excel needs KoolReport Pro (package koolreport/excel): https://www.koolreport.com/pro");
+        }
+        if ($store === null) {
+            $shown = array_filter(Excel::book($this->spec, $name), function ($sheet) {
+                return (bool)array_filter(array_column($sheet["blocks"], "node"), array($this, "visible"));
+            });
+            if (!$shown) {
+                throw new SpecException("Export to Excel: " . (isset(Exports::get($this->spec, $name)["sheets"]) ? "no sheet of \"$name\" has a block to show" : "no table, chart or card shows data"));
+            }
+            $this->excelBlocks = array();
+            $this->excelName = $name;
+        }
+        $viewDir = $this->viewDir;
+        try {
+            return Excel::write($this->dataStores, function () use ($store) {
+                $handler = new \koolreport\excel\ExportHandler($this, $this->dataStores);
+                if ($store !== null) {
+                    return $handler->exportToExcel(array("dataStores" => array($store => array("columns" => $this->sheetColumns($store)))));
                 }
-                $line[] = is_array($value) ? implode(", ", $value) : $value;
-            }
-            fputcsv($out, $line, ",", "\"", "\\");
+                $this->excelExportHandler = $handler;
+                return $handler->exportToExcel("SpecExcel", array("viewDir" => __DIR__));
+            }, $name === null ? "xlsx" : Exports::get($this->spec, $name)["type"]);
+        } finally {
+            $this->excelExportHandler = null;
+            $this->viewDir = $viewDir;
         }
-        rewind($out);
-        $content = stream_get_contents($out);
-        fclose($out);
-        return array("name" => "$name.csv", "type" => "text/csv; charset=utf-8", "content" => $content);
+    }
+
+    /**
+     * The columns of exportColumns() with the formats they are shown with
+     */
+    protected function sheetColumns($store)
+    {
+        $columns = static::exportColumnsOf(Registry::layoutNodes(Utility::get($this->spec, "layout", array())), $store, true);
+        if ($columns !== null) {
+            return $columns;
+        }
+        return array_map(function ($label) {
+            return array("label" => $label);
+        }, $this->exportColumns($store));
+    }
+
+    /**
+     * A title as a file name: letters and digits joined by dashes ("report" when none is left)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function fileName($title)
+    {
+        $name = strtolower(trim(preg_replace('/[^A-Za-z0-9]+/', "-", $title), "-"));
+        return $name === "" ? "report" : substr($name, 0, 80);
+    }
+
+    /**
+     * The report as a whole HTML page to print: every row, no paging, form or links, on the paper of an export
+     *
+     * @param string|null $name  The export; null: one that follows the page, on A4
+     * @param string     $engine The PDF engine it is for (what it cannot draw is left out); "chrome" draws everything
+     * @param array|null $assets Where the page's scripts are put for it: array("path", "url"); null: as on the screen
+     * @param array      $boxes  See PrintMode::css()
+     *
+     * @return string HTML
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public function printHtml($name = null, $engine = "chrome", $assets = null, $boxes = array())
+    {
+        $settings = $this->reportSettings;
+        $viewDir = $this->viewDir;
+        $this->printing = array("name" => $name, "engine" => $engine, "boxes" => $boxes);
+        $this->viewDir = __DIR__;
+        if ($assets !== null) {
+            $this->reportSettings["assets"] = $assets;
+        }
+        try {
+            return parent::render("SpecPrint", true);
+        } finally {
+            $this->reportSettings = $settings;
+            $this->viewDir = $viewDir;
+            $this->printing = null;
+        }
+    }
+
+    protected function printCss()
+    {
+        return PrintMode::css(PrintMode::paper(Exports::get($this->spec, $this->printing["name"])), $this->printing["boxes"], $this->printing["engine"]);
+    }
+
+    /**
+     * Whether a layout node is on the printed page: shown, not a form or links, and drawn by the engine
+     */
+    protected function prints($node)
+    {
+        return $this->visible($node) && PrintMode::onPaper($node, $this->printing["engine"]);
     }
 
     /**
@@ -703,9 +840,15 @@ class SpecReport extends \koolreport\KoolReport
      * node that offers the store (the first widget of the store with the same "when"), else those of the first
      * widget of the store. Static, so the ejected report exports the same columns.
      *
+     * @param array  $layout  Registry::layoutNodes()
+     * @param string $store   The data store
+     * @param bool   $formats Key => settings of an Excel column (label, type, decimals...) instead of key => label
+     *
+     * @return array|null
+     *
      * @internal Not part of the stable API: it may change in a 1.x release
      */
-    public static function exportColumnsOf($layout, $store)
+    public static function exportColumnsOf($layout, $store, $formats = false)
     {
         $with = false;
         foreach ($layout as $node) {
@@ -727,6 +870,12 @@ class SpecReport extends \koolreport\KoolReport
                 }
                 $columns[$key] = is_array($settings) && isset($settings["label"]) ? $settings["label"] : $key;
             }
+            if ($formats) {
+                $sheet = (array)Excel::columns($node);
+                foreach ($columns as $key => $label) {   // no footer: these are the rows of one store, to work on
+                    $columns[$key] = array("label" => $label) + array_diff_key(isset($sheet[$key]) ? $sheet[$key] : array(), array("footer" => 1, "footerText" => 1));
+                }
+            }
             if ((isset($node["when"]) ? $node["when"] : null) === $with) {
                 return $columns;
             }
@@ -736,7 +885,7 @@ class SpecReport extends \koolreport\KoolReport
     }
 
     /**
-     * An export node: a download link per format and data store, with the current inputs
+     * An export node: a download link per format and data store, or per export it names, with the current inputs
      *
      * @internal Not part of the stable API: it may change in a 1.x release
      */
@@ -744,26 +893,15 @@ class SpecReport extends \koolreport\KoolReport
     {
         $query = (array)$this->requestValues();
         $links = array();
-        foreach ((array)$node["data"] as $store) {
+        unset($query["__export"], $query["__export_data"]);
+        foreach (isset($node["data"]) ? (array)$node["data"] : array(null) as $store) {
             foreach ((array)$node["export"] as $format) {
-                $q = array_merge($query, array("__export" => $format, "__export_data" => $store));
-                $text = static::downloadText($node, $format, $store);
+                $q = array_merge($query, array("__export" => $format), $store === null ? array() : array("__export_data" => $store));
+                $text = Exports::text($this->spec, $node, $format, $store);
                 $links[] = "<a class=\"koolreport-spec-export\" href=\"?" . htmlspecialchars(http_build_query($q)) . "\">" . htmlspecialchars($text) . "</a>";
             }
         }
         return "<p class=\"koolreport-spec-exports\">" . implode(" ", $links) . "</p>\n";
-    }
-
-    /**
-     * A download link's text: the node's "label", else "Download", with the store when the node offers several,
-     * and the format's name ("Download orders (CSV)")
-     *
-     * @internal Not part of the stable API: it may change in a 1.x release
-     */
-    public static function downloadText($node, $format, $store)
-    {
-        $name = " (" . Registry::$exportFormats[$format] . ")";
-        return isset($node["label"]) ? $node["label"] . $name : "Download" . (count((array)$node["data"]) > 1 ? " $store" : "") . $name;
     }
 
     /**
