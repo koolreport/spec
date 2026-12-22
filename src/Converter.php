@@ -7,6 +7,10 @@
  *   $r = \koolreport\spec\Converter::convert(array("SalesReport.php" => $php, "SalesReport.view.php" => $view));
  *   // array("spec" => ..., "sources" => data source settings (PHP options), "skipped" => [...], "class" => ...)
  *
+ * Other views given become the spec's "exports", one each: a view with koolreport/excel's sheets is a workbook, another one
+ * (named in ->export(), ->cloudExport() or ->printpdf(), or called ...Pdf) a PDF. The scripts that export (export.php)
+ * give the paper, pictures, ODS, CSV and JSON files too, and the page gets the download links.
+ *
  * Needs nikic/php-parser 5 (PHP 7.4+); running specs does not.
  *
  * What it reads: settings() data sources; defaultParamValues() as params; in setup(), chains of src()->query()->
@@ -73,10 +77,11 @@ class Converter
     protected $form = null;          // the params the view's input widgets set, in order, and the submit text
     protected $pendingLabel = null;  // the text of a <label> not yet used by an input widget
     protected $sortedStores = array();   // store => the ->sort() call that sorted it in place
+    protected $excelNames = array();   // the Excel view's tables by name, for the charts on their cells
     protected $paramRefs = array();   // params read as $this->params["x"]: name => type guessed
 
     /**
-     * @param array $files File name => PHP code: the report class, and its view (*.view.php) when there is one
+     * @param array $files File name => PHP code: the report class, its views (*.view.php), and the script that exports it
      *
      * @return array {spec, sources, skipped: [{file, line, code, reason}], class}
      */
@@ -93,10 +98,13 @@ class Converter
     {
         $this->printer = new Printer();
         $classFile = null;
-        $viewFile = null;
+        $views = array();
+        $scripts = array();
         foreach ($files as $name => $code) {
             if (preg_match('/\.view\.php$/i', $name)) {
-                $viewFile = $name;
+                $views[] = $name;
+            } elseif (!preg_match('/extends\s+\\\\?([\w\\\\]*\\\\)?KoolReport\b/', $code)) {
+                $scripts[] = $name;
             } elseif (preg_match('/extends\s+\\\\?([\w\\\\]*\\\\)?KoolReport\b/', $code)) {
                 $classFile = $name;
             }
@@ -109,12 +117,18 @@ class Converter
         } else {
             $this->skip(null, "", "no report class (a class that extends KoolReport) was found");
         }
+        $exports = $this->readExports($scripts, $files);
+        list($viewFile, $exports) = $this->viewRoles($views, $files, $classFile, $exports);
         $layout = array();
         if ($viewFile !== null) {
             $this->file = $viewFile;
             $layout = $this->readView($this->parse($files[$viewFile]), $spec);
         } elseif ($classFile !== null) {
             $this->skip(null, "", "no view (" . preg_replace('/\.php$/i', '.view.php', basename($classFile)) . ") was given: the layout is empty");
+        }
+        $files = $this->madeExports($exports, $files, $spec, $layout, $classFile);
+        if ($layout && $files) {
+            array_unshift($layout, array("export" => array_keys($files)));
         }
         foreach ($this->paramRefs as $name => $type) {
             if (!isset($this->params[$name])) {
@@ -127,8 +141,799 @@ class Converter
         // in the order a person writes a spec
         $spec = array_merge(array("version" => 1), isset($spec["title"]) ? array("title" => $spec["title"]) : array(),
             $this->params ? array("params" => $this->params) : array(),
-            array("data" => $this->stores ? $this->stores : (object) array(), "layout" => $layout));
+            array("data" => $this->stores ? $this->stores : (object) array(), "layout" => $layout), $files ? array("exports" => $files) : array());
         return array("spec" => $spec, "sources" => $this->sources, "skipped" => $this->skipped, "class" => $class);
+    }
+
+    /**
+     * What the scripts beside the report export, a call each
+     *
+     * @return array list of array("type", "view" => the view named, in lower case (null: the page; false: not known), "called" =>
+     *               that name as written, "paper" => its settings, "sheets" => of a workbook of data stores, "data" => of a data file)
+     */
+    protected function readExports($scripts, $files)
+    {
+        $out = array();
+        $finder = new \PhpParser\NodeFinder();
+        $books = array("exporttoexcel" => "xlsx", "exporttoxlsx" => "xlsx", "exporttoods" => "ods");
+        $texts = array("exporttocsv" => "csv", "exporttojson" => "json");
+        foreach ($scripts as $name) {
+            $this->file = $name;
+            $ast = $this->parse($files[$name]);
+            $vars = array();
+            foreach ($finder->findInstanceOf($ast, Expr\Assign::class) as $set) {
+                if ($set->var instanceof Expr\Variable && is_string($set->var->name)) $vars[$set->var->name] = $set->expr;
+            }
+            foreach ($finder->findInstanceOf($ast, Expr\MethodCall::class) as $call) {
+                $method = $call->name instanceof Node\Identifier ? strtolower($call->name->toString()) : "";
+                $arg = isset($call->args[0]) && $call->args[0] instanceof Node\Arg ? $call->args[0]->value : null;
+                if (isset($texts[$method])) {
+                    foreach ($this->exportedFiles($texts[$method], $arg, isset($call->args[1]) && $call->args[1] instanceof Node\Arg ? $call->args[1]->value : null) as $file) $out[] = $file;
+                } elseif (isset($books[$method]) || $method === "exporttobigcsv") {
+                    $view = $this->viewNamed($arg);
+                    $sheets = $arg instanceof Expr\Array_ && $method !== "exporttobigcsv" ? $this->exportedStores($arg) : array();
+                    $out[] = array("type" => isset($books[$method]) ? $books[$method] : "csv", "view" => $arg instanceof Expr\Array_ ? null : $view[0], "called" => $view[1]) + ($sheets ? array("sheets" => $sheets) : array());
+                } elseif (in_array($method, array("pdf", "png", "jpg"), true) && ($view = $this->exportsView($call->var, $vars)) !== null) {
+                    $out[] = array("type" => $method, "view" => $view[0], "called" => $view[1], "paper" => $this->paperOf($arg));
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** The view an argument names: array(its name in lower case, as written); null for none (the page), false when it is not written there */
+    protected function viewNamed($arg)
+    {
+        if ($arg === null || ($arg instanceof Expr\ConstFetch && strtolower($arg->name->toString()) === "null")) return array(null, null);
+        return $arg instanceof Node\Scalar\String_ ? array(strtolower(basename($arg->value)), $arg->value) : array(false, null);
+    }
+
+    /** The view (see viewNamed) a chain of calls with ->export("View"), cloudExport or printpdf exports, or a variable holding one; null for another chain */
+    protected function exportsView($e, $vars, $depth = 0)
+    {
+        while ($e instanceof Expr\MethodCall) {
+            if ($e->name instanceof Node\Identifier && in_array(strtolower($e->name->toString()), array("export", "cloudexport", "printpdf"), true)) {
+                return $this->viewNamed(isset($e->args[0]) && $e->args[0] instanceof Node\Arg ? $e->args[0]->value : null);
+            }
+            $e = $e->var;
+        }
+        if (!$e instanceof Expr\Variable) return null;
+        $known = is_string($e->name) && isset($vars[$e->name]) && $depth < 5 ? $this->exportsView($vars[$e->name], $vars, $depth + 1) : null;
+        return $known === null ? array(false, null) : $known;
+    }
+
+    /**
+     * ->exportToCSV("orders", array(...)), ->exportToCSV(array("dataStores" => array("orders" => array("columns" => ...)))) or
+     * exportToJSON: a file for each data store
+     */
+    protected function exportedFiles($type, $arg, $second)
+    {
+        $items = array();   // settings for all of them
+        $stores = array();   // name => its own settings
+        if ($arg instanceof Node\Scalar\String_) {
+            $stores[$arg->value] = $second instanceof Expr\Array_ ? $second->items : array();
+        } else {
+            $items = $arg instanceof Expr\Array_ ? array_filter($arg->items) : array();
+            $given = null;
+            foreach ($items as $i => $item) {
+                if ($item->key instanceof Node\Scalar\String_ && $item->key->value === "dataStores") {
+                    $given = $item->value;
+                    unset($items[$i]);
+                }
+            }
+            if ($given instanceof Node\Scalar\String_) {
+                $stores = array_fill_keys(array_map("trim", explode(",", $given->value)), array());
+            } elseif ($given instanceof Expr\Array_) {
+                foreach (array_filter($given->items) as $item) {
+                    if ($item->key instanceof Node\Scalar\String_) $stores[$item->key->value] = $item->value instanceof Expr\Array_ ? $item->value->items : array();
+                    elseif ($item->value instanceof Node\Scalar\String_) $stores[$item->value->value] = array();
+                }
+            } elseif ($given === null) {
+                $stores = array_fill_keys(array_keys($this->stores), array());
+            } else {
+                $this->skip($given, "", "the data stores of this " . strtoupper($type) . " file are not written in the script");
+            }
+        }
+        $out = array();
+        foreach ($stores as $store => $own) {
+            if (!isset($this->stores[$store])) {
+                $this->skip(null, "\"$store\"", "a " . strtoupper($type) . " file of the data store \"$store\", which was not converted: left out");
+                continue;
+            }
+            $file = array("data" => $store);
+            $quoting = false;
+            foreach (array_merge($items, array_filter($own)) as $item) {
+                if ($item->key instanceof Node\Scalar\String_ && preg_match('/enclosures?$|escape$|^nullString$/i', $item->key->value) && strpos($item->key->value, "use") !== 0) {
+                    if (!$quoting && $type === "csv") $this->skip($item, "", "how values are quoted: the file quotes the ones that need it", "context");
+                    $quoting = true;
+                    continue;
+                }
+                if ($item->key instanceof Node\Scalar\String_) $this->fileSetting($file, $type, $item);
+            }
+            $out[] = array("type" => $type, "view" => null, "called" => $store, "data" => $file);
+        }
+        return $out;
+    }
+
+    /** A setting of exportToCSV() or exportToJSON() as one of a data file */
+    protected function fileSetting(&$file, $type, $item)
+    {
+        $key = $item->key->value;
+        if (in_array($key, array("useLocalTempFolder", "autoDeleteTempFile", "BOM", "buffer", "eol", "useColumnFormat", "useEnclosureEscape", "useTypeEnclosure", "useCustomColumnEnclosure",
+            "useCustomColumnNullString", "useCustomColumnEnclosureEscape"), true) || ($type === "json" && $key !== "columns")) return;
+        try {
+            if (in_array($key, array("separator", "fieldSeparator", "delimiter", "fieldDelimiter"), true)) {
+                $v = $this->value($item->value);
+                if (!in_array($v, Vocabulary::DELIMITERS, true)) throw new ConverterSkip("a separator the spec does not have");
+                if ($v === ",") unset($file["delimiter"]); else $file["delimiter"] = $v;
+            } elseif ($key === "showHeader") {
+                if (!$this->value($item->value)) $file["header"] = false;
+            } elseif ($key === "columns" && $item->value instanceof Expr\Array_) {
+                $names = array();
+                $labels = array();
+                foreach (array_filter($item->value->items) as $column) {
+                    $of = $column->key instanceof Node\Scalar\String_ ? $column->key : $column->value;
+                    if (!$of instanceof Node\Scalar\String_) throw new ConverterSkip("columns by their number");
+                    $names[] = $of->value;
+                    foreach ($column->value instanceof Expr\Array_ ? array_filter($column->value->items) : array() as $set) {
+                        $what = $set->key instanceof Node\Scalar\String_ ? $set->key->value : "";
+                        if ($what === "label" && $set->value instanceof Node\Scalar\String_) $labels[$of->value] = array("label" => $set->value->value);
+                        elseif ($what === "footer" || $what === "footerText") $this->skip($set, "", "a data file has rows only: no \"$what\"");
+                    }
+                }
+                if ($names) $file["columns"] = $labels && $type === "csv" ? array_map(function ($c) { return $c ? $c : (object) array(); }, array_merge(array_fill_keys($names, array()), $labels)) : $names;
+            } elseif ($key === "aggregates") {
+                throw new ConverterSkip("a data file has rows only");
+            } else {
+                throw new ConverterSkip("no spec form in a data file");
+            }
+        } catch (ConverterSkip $e) {
+            $this->skip($item, "", strtoupper($type) . " \"$key\": " . $e->getMessage());
+        }
+    }
+
+    /** ->pdf(array("format" => "A4", "orientation" => ..., "margin" => ..., "header" => array("contents" => ...))) as an export's paper */
+    protected function paperOf($arg)
+    {
+        $print = array();
+        $size = array();
+        foreach ($arg instanceof Expr\Array_ ? $arg->items : array() as $item) {
+            if (!$item || !$item->key instanceof Node\Scalar\String_) continue;
+            $key = $item->key->value;
+            try {
+                if ($key === "width" || $key === "height") {
+                    $size[$key] = array($item, $this->value($item->value));
+                } elseif (in_array($key, array("format", "orientation", "landscape", "margin", "header", "footer"), true)) {
+                    $v = $this->value($item->value);
+                    if ($key === "format") {
+                        $paper = array_values(array_filter(Vocabulary::PAPERS, function ($p) use ($v) { return is_string($v) && strcasecmp($p, $v) === 0; }));
+                        if (!$paper) throw new ConverterSkip("a paper the spec does not have; it takes " . implode(", ", Vocabulary::PAPERS));
+                        if ($paper[0] !== "A4") $print["paper"] = $paper[0];
+                    } elseif ($key === "orientation" || $key === "landscape") {
+                        if ($v === true || $v === "landscape") $print["orientation"] = "landscape";
+                    } elseif ($key === "margin") {
+                        $print += $this->marginOf(is_array($v) ? array_values($v) : preg_split('/\s+/', trim((string)$v)));
+                    } else {
+                        $line = $this->paperLine(is_array($v) && isset($v["contents"]) ? $v["contents"] : $v);
+                        if ($line !== "") $print[$key] = $line;
+                    }
+                } elseif (in_array($key, array("headerTemplate", "footerTemplate"), true)) {
+                    $line = $this->paperLine($this->value($item->value));
+                    if ($line !== "") $print[substr($key, 0, 6)] = $line;
+                } elseif (!in_array($key, array("displayHeaderFooter", "zoom", "printBackground", "scale"), true)) {
+                    throw new ConverterSkip("a PDF setting with no spec form");
+                }
+            } catch (ConverterSkip $e) {
+                $this->skip($item, "", "PDF \"$key\": " . $e->getMessage());
+            }
+        }
+        if (count($size) === 2) {
+            // a paper given by its size: one of the spec's, when it is about that big
+            $mm = array();
+            foreach ($size as $key => $s) {
+                $mm[$key] = preg_match('/^\s*(\d+(?:\.\d+)?)\s*(cm|mm|in|px)\s*$/', (string) (is_scalar($s[1]) ? $s[1] : ""), $m) ? $m[1] * array("cm" => 10, "mm" => 1, "in" => 25.4, "px" => 25.4 / 96)[$m[2]] : 0;
+            }
+            foreach (Vocabulary::PAPERS as $name) {
+                $paper = PrintMode::paper(array("paper" => $name));
+                if (abs(min($mm) - $paper["width"]) <= 10 && abs(max($mm) - $paper["height"]) <= 10) {
+                    if ($name !== "A4") $print["paper"] = $name;
+                    if ($mm["width"] > $mm["height"]) $print["orientation"] = "landscape";
+                    return $print;
+                }
+            }
+        }
+        foreach ($size as $key => $s) $this->skip($s[0], "", "PDF \"$key\": a paper of its own size; the spec takes " . implode(", ", Vocabulary::PAPERS));
+        return $print;
+    }
+
+    /** One margin from CSS's one to four: the first; nothing when it has no unit the spec takes */
+    protected function marginOf($sides)
+    {
+        $sides = array_values(array_filter($sides, function ($s) { return is_string($s) && $s !== ""; }));
+        if (!$sides) return array();
+        $first = $sides[0];
+        if (preg_match('/^(\d+(?:\.\d+)?)px$/', $first, $m)) $first = round($m[1] / 96 * 2.54, 2) . "cm";
+        if (!preg_match('/' . Vocabulary::MARGIN_PATTERN . '/', $first)) return array();
+        if (count(array_unique($sides)) > 1) {
+            $this->skip(null, "margin: " . implode(" ", $sides), "a margin for each side: the spec has one for all four, taken from the first ($first)", "context");
+        }
+        return array("margin" => $first);
+    }
+
+    /** A header or footer's HTML as a line of text with {page}, {pages} and {date} */
+    protected function paperLine($html)
+    {
+        if (!is_string($html)) return "";
+        $html = preg_replace(array('/<(\w+)[^>]*class\s*=\s*["\'](?:pageNumber)["\'][^>]*>\s*<\/\1>/i', '/<(\w+)[^>]*class\s*=\s*["\'](?:totalPages)["\'][^>]*>\s*<\/\1>/i', '/<(\w+)[^>]*class\s*=\s*["\'](?:date)["\'][^>]*>\s*<\/\1>/i'), array("{page}", "{pages}", "{date}"), $html);
+        $html = preg_replace(array('/\{(?:pageNum|pageNumber|PAGENO)\}/', '/\{(?:numPages|pageTotal|totalPages|nbpg|nb)\}/', '/\{DATE[^}]*\}/'), array("{page}", "{pages}", "{date}"), $html);
+        $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags(preg_replace('/<br\s*\/?>|<\/(?:td|div|p)>/i', ' ', $html)), ENT_QUOTES | ENT_HTML5, "UTF-8")));
+        if (preg_match_all('/\{(\w+)\}/', $text, $m)) {
+            foreach (array_diff($m[1], array("page", "pages", "date"), array_keys($this->params)) as $unknown) $text = str_replace("{" . $unknown . "}", "", $text);
+        }
+        return strpos($text, "\x02") === false ? trim(preg_replace('/\s+/u', ' ', $text)) : "";
+    }
+
+    /** ->exportToExcel(array("dataStores" => array("orders" => array("columns" => ...)))): a sheet for each */
+    protected function exportedStores($arg)
+    {
+        $sheets = array();
+        foreach ($arg instanceof Expr\Array_ ? $arg->items : array() as $item) {
+            if (!$item || !$item->key instanceof Node\Scalar\String_ || $item->key->value !== "dataStores" || !$item->value instanceof Expr\Array_) continue;
+            foreach ($item->value->items as $store) {
+                if (!$store) continue;
+                $named = $store->key instanceof Node\Scalar\String_ ? $store->key->value : ($store->value instanceof Node\Scalar\String_ ? $store->value->value : null);
+                if ($named === null) continue;
+                $settings = $store->value instanceof Expr\Array_ ? $store->value->items : array();
+                $pivot = isset($this->stores[$named]) && in_array("pivot", array_map(function ($s) { return key((array) $s); }, isset($this->stores[$named]["steps"]) ? $this->stores[$named]["steps"] : array()), true);
+                $block = $this->excelTable($pivot ? "PivotTable" : "Table", array_filter($settings), $named);
+                if ($block !== null) $sheets[] = array("name" => $this->sheetName($named, $sheets), "blocks" => array($block));
+            }
+        }
+        return $sheets;
+    }
+
+    /**
+     * Which view is the page, and which one each export shows
+     *
+     * @return array array(the page's file name or null, the exports: "view" is a file name now, null for one that follows the page)
+     */
+    protected function viewRoles($views, $files, $classFile, $exports)
+    {
+        $page = null;
+        $own = $classFile === null ? null : preg_replace('/\.php$/i', '.view.php', basename($classFile));
+        $named = array_filter(array_column($exports, "view"), "is_string");
+        $rest = array("book" => array(), "paper" => array(), "other" => array());
+        $byName = array();
+        foreach ($views as $name) {
+            $base = strtolower(preg_replace('/\.view\.php$/i', '', basename($name)));
+            $byName[$base] = $name;
+            $isExcel = preg_match('/\bsheet-name\s*=/i', $files[$name]) || preg_match('/koolreport\\\\excel\\\\/i', $files[$name]);
+            if ($own !== null && strcasecmp(basename($name), $own) === 0 && !$isExcel) {
+                $page = $name;   // a page printed as it is ("->export('SalesReport')") is the page: the PDF follows it
+            } else {
+                $rest[$isExcel ? "book" : (in_array($base, $named, true) || preg_match('/pdf|print|image|png|jpg/i', $base) ? "paper" : "other")][] = $name;
+            }
+        }
+        // a report with one view is that page, whatever its name
+        if ($page === null && $rest["other"]) $page = array_shift($rest["other"]);
+        if ($page === null && $rest["paper"]) $page = array_shift($rest["paper"]);
+        $used = array();
+        $told = array();
+        foreach ($exports as $i => $x) {
+            if (!is_string($x["view"])) continue;
+            $exports[$i]["view"] = isset($byName[$x["view"]]) && $byName[$x["view"]] !== $page ? $byName[$x["view"]] : null;
+            if ($exports[$i]["view"] !== null) {
+                $used[] = $exports[$i]["view"];
+            } elseif (!isset($byName[$x["view"]])) {
+                // another report's, when this one has views of its own for that
+                $others = $rest[isset($x["paper"]) ? "paper" : "book"];
+                if ($others) unset($exports[$i]);
+                if (!isset($told[$x["view"]])) {
+                    $this->skip(null, "\"" . $x["called"] . "\"", "the view \"" . $x["called"] . "\" was not chosen with the report: " . ($others ? "its export was left out" : "what exports it follows the page"));
+                }
+                $told[$x["view"]] = true;
+            }
+        }
+        // a call whose view is not written there has one that no other call names, when there is one
+        foreach ($exports as $i => $x) {
+            if ($x["view"] !== false) continue;
+            $of = $rest[isset($x["paper"]) ? "paper" : "book"];
+            $free = array_values(array_diff($of, $used));
+            $exports[$i]["view"] = $free ? $free[0] : ($of ? $of[0] : null);
+        }
+        // and a view no script exports is an export all the same
+        foreach (array("paper" => "pdf", "book" => "xlsx") as $kind => $type) {
+            foreach (array_diff($rest[$kind], array_column($exports, "view")) as $name) {
+                $exports[] = array("type" => $kind === "paper" && preg_match('/(png)|jpe?g|image/i', basename($name), $m) ? (empty($m[1]) ? "jpg" : "png") : $type, "view" => $name, "called" => null) + ($kind === "paper" ? array("paper" => array()) : array());
+            }
+        }
+        foreach ($rest["other"] as $name) {
+            $this->file = $name;
+            $this->skip(null, "", "a report has one page; this other view, which no script given exports, was left out");
+        }
+        return array($page, $exports);
+    }
+
+    /**
+     * The spec's "exports", by name, of what is exported
+     */
+    protected function madeExports($exports, $files, &$spec, $page, $classFile)
+    {
+        // a PDF's settings are those of a picture of the same view that has none
+        foreach ($exports as $i => $x) {
+            if (!in_array($x["type"], array("png", "jpg"), true) || $x["paper"]) continue;
+            foreach ($exports as $pdf) {
+                if ($pdf["type"] === "pdf" && $pdf["view"] === $x["view"]) {
+                    $exports[$i]["paper"] = $pdf["paper"];
+                    break;
+                }
+            }
+        }
+        $read = array();   // what each view shows, read once
+        $made = array();
+        foreach ($exports as $x) {
+            $view = $x["view"];
+            $export = array("type" => $x["type"]);
+            if (isset($x["paper"])) {
+                if ($view !== null && !isset($read["paper"][$view])) {
+                    $given = array_intersect_key(array("header" => 1, "footer" => 1, "margin" => 1), $x["paper"]);   // what every script sets is not looked for in the view
+                    foreach ($exports as $other) {
+                        if ($other["view"] === $view && isset($other["paper"])) $given = array_intersect_key($given, $other["paper"]);
+                    }
+                    $paper = array();
+                    $shows = $this->readPdfView($view, $files[$view], $spec, $page, $paper, $given);
+                    $read["paper"][$view] = array($shows, $paper);
+                }
+                $of = $view === null ? array(null, array()) : $read["paper"][$view];
+                $export += array_diff_key($x["paper"] + $of[1], $x["type"] === "pdf" ? array() : array("header" => 1, "footer" => 1)) + ($of[0] === null ? array() : $of[0]);
+            } elseif (isset($x["data"])) {
+                $export += $x["data"];
+            } else {
+                if ($view !== null && !isset($read["book"][$view])) $read["book"][$view] = array($this->readExcelView($view, $files[$view]));
+                $sheets = $view === null ? (isset($x["sheets"]) ? array("sheets" => $x["sheets"]) : null) : $read["book"][$view][0];
+                if ($x["type"] === "csv") {
+                    // a CSV of a workbook's view: its one table
+                    $tables = array();
+                    foreach ($sheets === null ? array() : $sheets["sheets"] as $sheet) {
+                        foreach ($sheet["blocks"] as $block) {
+                            if (isset($block["widget"]) && $block["widget"] === "Table") $tables[] = $block;
+                        }
+                    }
+                    if (count($tables) !== 1) {
+                        $this->skip(null, "exportToBigCSV" . ($x["called"] === null ? "" : "(\"" . $x["called"] . "\")"), "a CSV file is the rows of one data store; this view has " . count($tables) . " tables");
+                        continue;
+                    }
+                    $export["data"] = $tables[0]["data"];
+                    if (isset($tables[0]["columns"])) {
+                        $columns = array();
+                        foreach ($tables[0]["columns"] as $k => $c) {
+                            if (is_string($c)) $columns[$c] = (object) array();
+                            else $columns[$k] = isset($c["label"]) && is_string($c["label"]) ? array("label" => $c["label"]) : (object) array();
+                        }
+                        $export["columns"] = array_filter($columns, "is_array") ? $columns : array_map("strval", array_keys($columns));
+                    }
+                } elseif ($sheets !== null) {
+                    $export += $sheets;
+                }
+            }
+            foreach ($made as $m) {
+                if (json_encode($m[0]) === json_encode($export)) continue 2;   // the same file from two scripts
+            }
+            $made[] = array($export, isset($x["data"]) ? $x["called"] : ($view === null ? null : $this->viewTitle($view, $classFile)));
+        }
+        $out = array();
+        foreach (array("pdf", "xlsx", "ods", "png", "jpg", "csv", "json") as $type) {
+            $same = array_values(array_filter($made, function ($m) use ($type) { return $m[0]["type"] === $type; }));
+            $titles = array_count_values(array_filter(array_column($same, 1), "is_string"));
+            foreach ($same as $i => $m) {
+                // more than one of a type: a link says which
+                $title = count($same) > 1 && $m[1] !== null && $titles[$m[1]] === 1 ? array("title" => $m[1]) : array();
+                $out[($type === "xlsx" ? "excel" : $type) . "-" . ($i + 1)] = array("type" => $type) + $title + $m[0];
+            }
+        }
+        return $out;
+    }
+
+    /** What a view's file name says beside the report's name and the kind of file ("SalesReportByRegionPdf.view.php": "By region"), or null */
+    protected function viewTitle($view, $classFile)
+    {
+        $name = preg_replace('/\.view\.php$/i', '', basename($view));
+        $class = $classFile === null ? "" : preg_replace('/\.php$/i', '', basename($classFile));
+        if ($class !== "" && stripos($name, $class) === 0) $name = substr($name, strlen($class));
+        $words = preg_split('/[\s_-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/', $name, -1, PREG_SPLIT_NO_EMPTY);
+        $words = array_filter($words, function ($w) { return !preg_match('/^(pdf|print|excel|xlsx?|ods|spreadsheet|png|jpe?g|image|view|export)\d*$/i', $w); });
+        $title = ucfirst(implode(" ", array_map(function ($w) { return preg_match('/^[A-Z][a-z]/', $w) ? strtolower($w) : $w; }, $words)));
+        return $title === "" || preg_match('/^\d+$/', $title) ? null : substr($title, 0, 100);
+    }
+
+    /** Names set in one view are not known in the next */
+    protected function newView($name)
+    {
+        $this->file = $name;
+        $this->viewVars = array();
+        $this->broken = array();
+        $this->sortedStores = array();
+        $this->pendingLabel = null;
+    }
+
+    /**
+     * A PDF's or picture's view as a layout of its own, or null when it shows what the page on paper does
+     *
+     * @param array $paper The header, footer and margin written in the view are added to it
+     * @param array $given Which of these (as keys) need not be read
+     */
+    protected function readPdfView($name, $code, &$spec, $page, &$paper, $given)
+    {
+        $this->newView($name);
+        $form = $this->form;
+        $before = $this->stores;
+        // the page's own name for this view is the spec's title; another <h1> is a heading of the PDF
+        $title = array("title" => isset($spec["title"]) ? $spec["title"] : "\x02");
+        $layout = $this->readView($this->parse($code), $title, true);
+        $this->form = $form;
+        $layout = $this->sameStores($layout, $before);
+        $html = preg_replace('/<\?(?:php|=).*?(?:\?>|$)/s', "\x02", $code);
+        foreach (array("header", "footer") as $key) {
+            if (isset($given[$key])) continue;
+            // page-header: koolreport/export's; <header>: koolreport/cloudexport's; <defheader>: koolreport/printpdf's
+            if (preg_match('/(<div\b[^>]*\bclass\s*=\s*["\'][^"\']*\bpage-' . $key . '\b[^>]*>)((?:(?!<\/?div\b).|(<div\b[^>]*>(?:(?!<\/?div\b).|(?3))*<\/div>))*)<\/div>/is', $html, $m)
+                || preg_match('/<def' . $key . '\b([^>]*)>(.*?)<\/def' . $key . '>/is', $html, $m) || preg_match('/<' . $key . '\b([^>\/]*)>(.*?)<\/' . $key . '>/is', $html, $m)
+            ) {
+                $line = $this->paperLine($m[2]);
+                if ($line !== "") {
+                    $paper[$key] = $line;
+                } else {
+                    $this->skip(null, trim(str_replace("\x02", "<?php ... ?>", $m[0])), "the PDF's $key has no plain text to print (an image, or PHP values)");
+                }
+                if (preg_match('/<img\b/i', $m[2]) && $line !== "") $this->skip(null, "", "the PDF's $key: its image was left out (a $key is a line of text)");
+            }
+        }
+        if (!isset($given["margin"]) && preg_match('/<body\b[^>]*style\s*=\s*["\'][^"\']*\bmargin\s*:\s*([^;"\']+)/i', $html, $m)) {
+            $paper += $this->marginOf(preg_split('/\s+/', trim($m[1])));
+        }
+        if (!$layout) {
+            $this->skip(null, "", "nothing in the PDF's view could be converted: the PDF follows the page");
+            return null;
+        }
+        return json_encode($layout) === json_encode(PrintMode::draft(array("layout" => json_decode(json_encode($page), true)))["layout"]) ? null : array("layout" => $layout);
+    }
+
+    /**
+     * Stores made while reading another view that are the same as one there was: that one is used
+     *
+     * @param array $nodes  What that view shows
+     * @param array $before The stores there were
+     */
+    protected function sameStores($nodes, $before)
+    {
+        $same = array();
+        foreach (array_diff_key($this->stores, $before) as $name => $def) {
+            $was = array_search(json_encode($def), array_map("json_encode", $before), true);
+            if ($was !== false) $same[$name] = $was;
+        }
+        if (!$same) return $nodes;
+        $this->stores = array_diff_key($this->stores, $same);
+        array_walk_recursive($nodes, function (&$v, $k) use ($same) {
+            if ($k === "data" && is_string($v) && isset($same[$v])) $v = $same[$v];
+        });
+        return $nodes;
+    }
+
+    // ------------------------------------------------------------------ the Excel view
+
+    /**
+     * An Excel view: a <div sheet-name="..."> per sheet, a <div> per block in it, placed by "cell" or "range"
+     *
+     * @return array|null array("sheets" => ...)
+     */
+    protected function readExcelView($name, $code)
+    {
+        $this->newView($name);
+        $this->excelNames = array();
+        $before = $this->stores;
+        // the view's HTML with a mark where each widget is, and the PHP values it prints put in
+        $html = "";
+        $calls = array();
+        $walk = function ($stmts) use (&$walk, &$html, &$calls) {
+            foreach ($stmts as $stmt) {
+                $e = $stmt instanceof Stmt\Expression ? $stmt->expr : null;
+                if ($e instanceof Expr\Assign && $e->expr instanceof Expr\StaticCall) $e = $e->expr;
+                if ($stmt instanceof Stmt\InlineHTML) {
+                    $html .= $stmt->value;
+                } elseif ($e instanceof Expr\StaticCall) {
+                    $html .= "\x01" . count($calls) . "\x01";
+                    $calls[] = $e;
+                } elseif ($e instanceof Expr\Assign && $e->var instanceof Expr\Variable && is_string($e->var->name)) {
+                    $this->viewAssign($e->var->name, $e->expr, $stmt);
+                } elseif ($stmt instanceof Stmt\Echo_) {
+                    foreach ($stmt->exprs as $x) {
+                        try {
+                            $html .= $this->printed($x);
+                        } catch (ConverterSkip $skip) {
+                            $html .= "\x02";
+                            $this->skip($stmt, "", "printed PHP values in the workbook");
+                        }
+                    }
+                } elseif (($inner = $this->innerStatements($stmt)) !== null) {
+                    $this->skip($stmt, $this->block($stmt), $stmt instanceof Stmt\If_ || $stmt instanceof Stmt\Switch_
+                        ? "a PHP condition in the view: what it shows or hides is converted as always shown" : "a PHP loop in the view: what it repeats is converted once", "content", 4000);
+                    $walk($inner);
+                } elseif (!$stmt instanceof Stmt\Use_ && !$stmt instanceof Stmt\GroupUse && !$stmt instanceof Stmt\Nop && !$stmt instanceof Stmt\Declare_) {
+                    if ($e !== null) $this->viewChanged($e);
+                    $this->skip($stmt, "", "PHP code in the view (" . $this->kind($stmt) . ")", $e !== null || $stmt instanceof Stmt\Function_ || $stmt instanceof Stmt\Class_ ? "context" : "content");
+                }
+            }
+        };
+        $walk($this->parse($code));
+        $sheets = array();
+        $cells = false;
+        foreach ($this->divs($html) as $i => $sheet) {
+            $blocks = array();
+            foreach ($this->divs($sheet["html"]) as $div) {
+                $at = $this->cellOf($div["attrs"]);
+                foreach ($this->blocksIn($div, $calls, $at) as $block) $blocks[] = array($at, $block);
+            }
+            if (!$blocks) continue;
+            $cells = $cells || array_filter(array_column($blocks, 0));
+            $sheets[] = array("name" => $this->sheetName(isset($sheet["attrs"]["sheet-name"]) ? $sheet["attrs"]["sheet-name"] : "Sheet" . ($i + 1), $sheets), "blocks" => $this->placed($blocks));
+        }
+        if ($cells) {
+            $this->skip(null, "", "blocks at fixed cells (\"cell\", \"range\"): the spec places each one beside or below the one before it, so none covers another when there are more rows", "context");
+        }
+        if (!$sheets) {
+            $this->skip(null, "", "nothing in the Excel view could be converted: the workbook follows the page");
+            return null;
+        }
+        return array("sheets" => $this->sameStores($sheets, $before));
+    }
+
+    /** What an echo prints, when it is written in the code: a value, a param as {name}, json_encode() of a value (in a workbook's styles; on a page it is a script's) */
+    protected function printed($e, $json = true)
+    {
+        if ($e instanceof Expr\FuncCall && $e->name instanceof Node\Name && isset($e->args[0]) && $e->args[0] instanceof Node\Arg) {
+            $f = strtolower($e->name->toString());
+            if ($f === "json_encode" && $json) return json_encode($this->value($e->args[0]->value));
+            if (in_array($f, array("htmlspecialchars", "htmlentities"), true)) return htmlspecialchars($this->printed($e->args[0]->value, $json));
+        }
+        if ($e instanceof Expr\BinaryOp\Concat) return $this->printed($e->left, $json) . $this->printed($e->right, $json);
+        $v = $this->value($e);
+        if (is_string($v) && $this->paramReference($e) !== null) {
+            if (strpos($v, ".") !== false) throw new ConverterSkip("one end of a date range");
+            return "{" . substr($v, 1) . "}";
+        }
+        if (!is_scalar($v) && $v !== null) throw new ConverterSkip("an array");
+        return (string) $v;
+    }
+
+    /** The outermost <div>s of some HTML: [attrs (names in lower case), html inside] */
+    protected function divs($html)
+    {
+        $out = array();
+        $depth = 0;
+        $html = preg_replace('/<!--.*?-->/s', "", $html);
+        preg_match_all('/<(\/?)div\b((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>/is', $html, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        foreach ($tags as $tag) {
+            if ($tag[1][0] === "") {
+                if ($depth++ === 0) {
+                    $attrs = array();
+                    preg_match_all('/([\w-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/', $tag[2][0], $m, PREG_SET_ORDER);
+                    foreach ($m as $a) $attrs[strtolower($a[1])] = html_entity_decode(isset($a[3]) ? $a[3] : $a[2], ENT_QUOTES | ENT_HTML5, "UTF-8");
+                    $from = $tag[0][1] + strlen($tag[0][0]);
+                }
+            } elseif ($depth > 0 && --$depth === 0) {
+                $out[] = array("attrs" => $attrs, "html" => substr($html, $from, $tag[0][1] - $from));
+            }
+        }
+        return $out;
+    }
+
+    /** Where a block's div puts it: [column, row, columns or null, rows or null], or null */
+    protected function cellOf($attrs)
+    {
+        $range = isset($attrs["range"]) ? $attrs["range"] : (isset($attrs["cell"]) ? $attrs["cell"] : "");
+        if (!preg_match('/^\s*\$?([A-Z]{1,3})\$?(\d+)\s*(?::\s*\$?([A-Z]{1,3})\$?(\d+)\s*)?$/i', $range, $m)) return null;
+        $number = function ($letters) {
+            return array_reduce(str_split(strtoupper($letters)), function ($n, $c) { return $n * 26 + ord($c) - 64; }, 0);
+        };
+        $at = array($number($m[1]), (int) $m[2], null, null);
+        return isset($m[3]) ? array($at[0], $at[1], $number($m[3]) - $at[0] + 1, (int) $m[4] - $at[1] + 1) : $at;
+    }
+
+    /** The blocks in a block's div: its widgets, else its text */
+    protected function blocksIn($div, $calls, $at)
+    {
+        $blocks = array();
+        if (preg_match_all('/\x01(\d+)\x01/', $div["html"], $m)) {
+            foreach ($m[1] as $i) {
+                $block = $this->excelBlock($calls[(int) $i], $at);
+                if ($block !== null) $blocks[] = $block;
+            }
+            return $blocks;
+        }
+        $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($div["html"]), ENT_QUOTES | ENT_HTML5, "UTF-8")));
+        if ($text === "" || strpos($text, "\x02") !== false) return array();
+        $style = isset($div["attrs"]["excelstyle"]) ? json_decode($div["attrs"]["excelstyle"], true) : null;
+        return array($this->excelText($text, $style, $at));
+    }
+
+    protected function excelText($text, $style, $at)
+    {
+        $block = array("text" => $text);
+        $font = is_array($style) && isset($style["font"]) && is_array($style["font"]) ? $style["font"] : array();
+        if (!empty($font["bold"])) $block["bold"] = true;
+        if (isset($font["size"]) && is_numeric($font["size"]) && $font["size"] >= 6 && $font["size"] <= 72) $block["size"] = (int) $font["size"];
+        $color = $this->excelColor(isset($font["color"]) ? $font["color"] : null);
+        if ($color !== null && $color !== "#000000") $block["color"] = $color;
+        if ($at !== null && $at[2] !== null && $at[2] !== 8 && $at[2] > 1 && $at[2] <= 50) $block["width"] = $at[2];
+        return $block;
+    }
+
+    /** {"rgb": "1F4E79"} or {"argb": "FF1F4E79"} -> "#1F4E79" */
+    protected function excelColor($color)
+    {
+        foreach (array("rgb", "argb") as $k) {
+            if (isset($color[$k]) && is_string($color[$k]) && preg_match('/^(?:[0-9A-F]{2})?([0-9A-F]{6})$/i', $color[$k], $m)) return "#" . strtoupper($m[1]);
+        }
+        return null;
+    }
+
+    /** A block from \koolreport\excel\Widget::create(array(...)), or null (skipped) */
+    protected function excelBlock($call, $at)
+    {
+        $class = $call->class instanceof Node\Name ? ltrim($call->class->toString(), "\\") : "";
+        $args = isset($call->args[0]) && $call->args[0] instanceof Node\Arg ? $call->args[0]->value : null;
+        if (!$call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== "create" || stripos($class, "koolreport\\excel\\") !== 0 || !$args instanceof Expr\Array_) {
+            $this->skip($call, "", "a static call in the Excel view with no spec form");
+            return null;
+        }
+        $widget = substr($class, strlen("koolreport\\excel\\"));
+        $items = array_filter($args->items);
+        if ($widget === "Text") {
+            $given = array();
+            foreach ($items as $item) {
+                try {
+                    $given[(string) $this->value($item->key)] = $item->key instanceof Node\Scalar\String_ && $item->key->value === "text" ? $this->printed($item->value) : $this->value($item->value);
+                } catch (ConverterSkip $e) {
+                    $this->skip($item, "", "Text: " . $e->getMessage());
+                }
+            }
+            return isset($given["text"]) && trim($given["text"]) !== "" ? $this->excelText($given["text"], isset($given["excelStyle"]) ? $given["excelStyle"] : null, $at) : null;
+        }
+        if ($widget === "Table" || $widget === "PivotTable" || $widget === "PivotMatrix") {
+            return $this->excelTable($widget, $items);
+        }
+        $charts = array("BarChart" => "ColumnChart", "LineChart" => "LineChart", "AreaChart" => "AreaChart", "PieChart" => "PieChart", "DonutChart" => "DonutChart", "DoughnutChart" => "DonutChart", "RadarChart" => "RadarChart");
+        $flat = preg_replace('/3D$/', "", $widget);
+        if (!isset($charts[$flat])) {
+            $this->skip($call, "", "$widget has no spec form in a workbook (" . implode(", ", array_unique($charts)) . ", Table, PivotTable, PivotMatrix and Text do)");
+            return null;
+        }
+        if ($flat !== $widget) $this->skip($call, "", "$widget is converted as a flat chart");
+        $block = $this->excelTable($charts[$flat], $items);
+        if ($block !== null && $at !== null && $at[2] !== null) {
+            $block += array("width" => min(50, max(2, $at[2])), "height" => min(100, max(5, $at[3])));
+        }
+        return $block;
+    }
+
+    /** A block that shows a store: its settings the spec has; $store is set when the caller knows it */
+    protected function excelTable($widget, $items, $store = null)
+    {
+        $chart = !in_array($widget, array("Table", "PivotTable", "PivotMatrix"), true);
+        $allowed = $chart ? array("title", "xAxisTitle", "yAxisTitle", "stacked") : ($widget === "Table" ? array("showFooter", "sorting")
+            : array("rowDimension", "columnDimension", "measures", "rowSort", "columnSort", "headerMap", "totalName", "grandTotalName", "showDataHeaders",
+                "hideGrandTotalRow", "hideGrandTotalColumn", "hideSubTotalRows", "hideSubTotalColumns"));
+        $block = array("widget" => $widget, "data" => $store);
+        $name = null;
+        $copied = null;
+        foreach ($items as $item) {
+            if (!$item->key instanceof Node\Scalar\String_) continue;
+            $key = $item->key->value;
+            try {
+                if ($key === "name") {
+                    $name = $this->value($item->value);
+                } elseif ($key === "dataSource" || $key === "dataStore") {
+                    // koolreport/excel also takes a store's name
+                    $v = $item->value;
+                    if ($v instanceof Expr\Variable && is_string($v->name) && isset($this->viewVars[$v->name]["value"]) && is_string($this->viewVars[$v->name]["value"])) $v = new Node\Scalar\String_($this->viewVars[$v->name]["value"]);
+                    $block["data"] = $v instanceof Node\Scalar\String_ ? $v->value : $this->widgetData($v, $widget);
+                } elseif ($key === "excelDataSource") {
+                    // a chart on a table's cells: the same store and columns
+                    $from = $this->value($item->value);
+                    if (!is_string($from) || !isset($this->excelNames[$from])) throw new ConverterSkip("a table that is not in this view before it");
+                    $copied = $this->excelNames[$from];
+                } elseif ($key === "columns") {
+                    $block["columns"] = $this->excelColumns($item->value);
+                } elseif ($key === "direction" && $chart) {
+                    if ($widget === "ColumnChart" && $this->value($item->value) === "horizontal") $block["widget"] = "BarChart";
+                } elseif ($key === "paging" && $widget === "Table") {
+                    $v = $this->value($item->value);
+                    if (!is_array($v) || !isset($v[0]) || !is_int($v[0]) || (isset($v[1]) && $v[1] !== 1)) throw new ConverterSkip("a page of the rows other than the first");
+                    $block["limit"] = $v[0];
+                } elseif ($key === "excelStyle" && $widget === "Table") {
+                    $v = $this->value($item->value);
+                    $header = array();
+                    if (!empty($v["header"]["font"]["bold"])) $header["bold"] = true;
+                    if (isset($v["header"]["font"]["color"]) && ($c = $this->excelColor($v["header"]["font"]["color"])) !== null) $header["color"] = $c;
+                    foreach (array("startColor", "color") as $k) {
+                        if (!isset($header["background"]) && isset($v["header"]["fill"][$k]) && ($c = $this->excelColor($v["header"]["fill"][$k])) !== null) $header["background"] = $c;
+                    }
+                    if ($header) $block["header"] = $header;
+                    if (!is_array($v) || array_diff(array_keys($v), array("header"))) throw new ConverterSkip("only the header's bold, color and background have a spec form");
+                } elseif (in_array($key, $allowed, true)) {
+                    $v = $this->value($item->value);
+                    if ($v !== null && $v !== "") $block[$key] = $v;
+                } else {
+                    throw new ConverterSkip("no spec form in a workbook");
+                }
+            } catch (ConverterSkip $e) {
+                $this->skip($item, "", "$widget \"$key\": " . $e->getMessage());
+            }
+        }
+        if ($copied !== null && $block["data"] === null) {
+            $block["data"] = $copied["data"];
+            if (!isset($block["columns"]) && isset($copied["columns"])) $block["columns"] = isset($copied["columns"][0]) ? $copied["columns"] : array_map("strval", array_keys($copied["columns"]));
+        }
+        if ($block["data"] === null) {
+            $this->skip(null, "", "a $widget in the workbook was left out: its data was not converted");
+            return null;
+        }
+        if (is_string($name)) $this->excelNames[$name] = $block;
+        return $block;
+    }
+
+    /** A block's columns: a list of names, or name => settings when one has settings the spec has */
+    protected function excelColumns($e)
+    {
+        $keys = array("label", "type", "decimals", "prefix", "suffix", "thousandSep", "displayFormat", "excelFormatCode", "footer", "footerText", "width");
+        $columns = array();
+        foreach ($this->columns($e) as $name => $settings) {
+            $settings = (array) $settings;
+            if (isset($settings["thousandSeparator"])) $settings["thousandSep"] = $settings["thousandSeparator"];
+            foreach (array_diff(array_keys($settings), $keys, array("thousandSeparator", "format", "cssStyle", "decimalPoint", "dec_point")) as $lost) {
+                $this->skip(null, "\"$lost\"", "column \"$name\": \"$lost\" has no spec form in a workbook");
+            }
+            $columns[$name] = array_intersect_key($settings, array_flip($keys));
+        }
+        if (!array_filter($columns)) return array_map("strval", array_keys($columns));
+        return array_map(function ($s) { return $s ? $s : (object) array(); }, $columns);
+    }
+
+    /** Blocks with their cells -> blocks with a "place": in reading order, beside or under the one before, else below everything */
+    protected function placed($blocks)
+    {
+        // those with a cell in the order of their cells; one without goes after what was written before it
+        $cell = array(1, 0);
+        $order = array();
+        foreach ($blocks as $i => $b) {
+            if ($b[0] !== null) $cell = $b[0];
+            $order[] = array($cell[1], $cell[0], $i);
+        }
+        sort($order);
+        $out = array();
+        $last = null;
+        foreach ($order as $o) {
+            list($at, $block) = $blocks[$o[2]];
+            $place = null;
+            if ($at !== null && $last !== null && $at[0] > 1) {
+                if ($at[0] > $last[0]) $place = "right"; elseif ($at[0] === $last[0]) $place = "under";
+            }
+            $last = $at === null ? array(1, $o[0]) : $at;
+            $out[] = $place === null ? $block : $block + array("place" => $place);
+        }
+        return $out;
+    }
+
+    /** A sheet's tab: what Excel allows, at most 31 characters, not used yet */
+    protected function sheetName($name, $sheets)
+    {
+        $name = trim(preg_replace('/[\\\\\/?*:\[\]\x00-\x1F]+/', " ", strpos($name, "\x02") === false ? $name : ""));
+        $name = $name === "" ? "Sheet" . (count($sheets) + 1) : $name;
+        $cut = function ($s, $n) { return preg_match('/^.{0,' . $n . '}/us', $s, $m) ? trim($m[0]) : substr($s, 0, $n); };
+        $used = array_map("strtolower", array_column($sheets, "name"));
+        $new = $cut($name, 31);
+        for ($n = 2; in_array(strtolower($new), $used, true); $n++) $new = $cut($name, 28) . " $n";
+        return $new;
     }
 
     protected function parse($code)
@@ -989,11 +1794,18 @@ class Converter
 
     // ------------------------------------------------------------------ the view
 
-    protected function readView($ast, &$spec)
+    /** @param bool $paper The view is the PDF's: page breaks count, inputs do not, its header and footer are not content */
+    protected function readView($ast, &$spec, $paper = false)
     {
-        $html = new ConverterHtml();
+        $html = new ConverterHtml($paper);
         $items = array();   // [node, rowId|null, span|null]
-        $walk = function ($stmts) use (&$walk, &$items, $html, &$spec) {
+        $place = function ($node) use (&$items, $html, $paper) {
+            if ($node !== null && !($paper && isset($node["form"]))) {
+                list($row, $span) = $html->place();
+                $items[] = array($node, $row, $span, $html->broke());
+            }
+        };
+        $walk = function ($stmts) use (&$walk, &$items, $html, &$spec, $place) {
             foreach ($stmts as $stmt) {
                 if ($stmt instanceof Stmt\InlineHTML) {
                     foreach ($html->feed($stmt->value) as $block) {
@@ -1005,7 +1817,7 @@ class Converter
                 if ($stmt instanceof Stmt\Echo_) {
                     try {
                         $text = "";
-                        foreach ($stmt->exprs as $e) $text .= (string) $this->value($e);
+                        foreach ($stmt->exprs as $e) $text .= $this->printed($e, false);
                         foreach ($html->feed($text) as $block) $this->addBlock($block, $items, $spec, $html);
                     } catch (ConverterSkip $e) {
                         $html->dynamic();
@@ -1015,11 +1827,7 @@ class Converter
                 }
                 if ($stmt instanceof Stmt\Expression && $stmt->expr instanceof Expr\Assign && $stmt->expr->expr instanceof Expr\StaticCall) {
                     // $w = Table::create(...) prints the widget too
-                    $node = $this->widget($stmt->expr->expr, $stmt);
-                    if ($node !== null) {
-                        list($row, $span) = $html->place();
-                        $items[] = array($node, $row, $span);
-                    }
+                    $place($this->widget($stmt->expr->expr, $stmt));
                     continue;
                 }
                 if ($stmt instanceof Stmt\Expression && $stmt->expr instanceof Expr\Assign && $stmt->expr->var instanceof Expr\Variable && is_string($stmt->expr->var->name)) {
@@ -1027,11 +1835,7 @@ class Converter
                     continue;
                 }
                 if ($stmt instanceof Stmt\Expression && $stmt->expr instanceof Expr\StaticCall) {
-                    $node = $this->widget($stmt->expr, $stmt);
-                    if ($node !== null) {
-                        list($row, $span) = $html->place();
-                        $items[] = array($node, $row, $span);
-                    }
+                    $place($this->widget($stmt->expr, $stmt));
                     continue;
                 }
                 $inner = $this->innerStatements($stmt);
@@ -1128,7 +1932,10 @@ class Converter
             $spec["title"] = $text;
             return;
         }
-        $items[] = array($kind === "p" ? array("text" => $text) : array("heading" => $text), $row, $span);
+        if ($kind === "h1" && $html->paper && $spec["title"] === $text) {
+            return;   // the PDF prints the report's title itself
+        }
+        $items[] = array($kind === "p" ? array("text" => $text) : array("heading" => $text), $row, $span, !empty($block[4]));
     }
 
     /** Consecutive items in one Bootstrap row become a row node, each with its column's span */
@@ -1139,16 +1946,17 @@ class Converter
         $used = 0;
         foreach ($items as $it) {
             list($node, $row, $span) = $it;
+            $break = empty($it[3]) ? array() : array("pageBreak" => true);
             if ($row === null) {
                 $current = null;
-                $layout[] = $node;
+                $layout[] = $node + $break;
                 continue;
             }
             if ($span !== null && $span < 12) $node["span"] = $span;
             $width = $span !== null && $span < 12 ? $span : 12;
-            if ($current !== $row || $used + $width > 12) {
+            if ($current !== $row || $used + $width > 12 || $break) {
                 // a new Bootstrap row, or columns that wrap onto the next line
-                $layout[] = array("row" => array());
+                $layout[] = array("row" => array()) + $break;
                 $current = $row;
                 $used = 0;
             }
@@ -1159,7 +1967,7 @@ class Converter
         foreach ($layout as $i => $n) {
             if (isset($n["row"]) && count($n["row"]) === 1) {
                 unset($n["row"][0]["span"]);
-                $layout[$i] = $n["row"][0];
+                $layout[$i] = $n["row"][0] + array_diff_key($n, array("row" => 1));
             }
         }
         return $layout;
@@ -1237,7 +2045,11 @@ class Converter
         $row = &$this->stores[$this->cardStore]["rows"][0];
         $base = isset($node["title"]) && is_string($node["title"]) ? lcfirst(str_replace(" ", "", ucwords(strtolower(preg_replace('/[^A-Za-z0-9]+/', " ", $node["title"]))))) : "";
         $base = $base === "" || is_numeric($base[0]) ? "card" : $base;
-        for ($col = $base, $n = 2; array_key_exists($col, $row); $n++) {
+        // the same number on the PDF's view is the same column
+        $same = function ($col) use ($row, $node) {
+            return $row[$col] === $node["value"] && (isset($node["baseValue"]) ? isset($row[$col . "Base"]) && $row[$col . "Base"] === $node["baseValue"] : !isset($row[$col . "Base"]));
+        };
+        for ($col = $base, $n = 2; array_key_exists($col, $row) && !$same($col); $n++) {
             $col = $base . $n;
         }
         $row[$col] = $node["value"];
@@ -1661,6 +2473,23 @@ class ConverterHtml
     protected $capture = null;    // [tag, text, row, span, dynamic]
     protected $blocks = array();
     protected $skipDepth = 0;     // inside <script>, <style>, <form>...
+    protected $break = false;     // on paper: a page break since the last thing placed
+
+    /** The view is the PDF's */
+    public $paper;
+
+    public function __construct($paper = false)
+    {
+        $this->paper = $paper;
+    }
+
+    /** Whether what is placed now starts a new page (asked once) */
+    public function broke()
+    {
+        $break = $this->break;
+        $this->break = false;
+        return $break;
+    }
 
     /** Feeds HTML; returns the finished blocks: [kind, text, row, span] */
     public function feed($html)
@@ -1707,7 +2536,16 @@ class ConverterHtml
     protected function tag($closing, $tag, $attrs)
     {
         $void = in_array($tag, array("br", "hr", "img", "input", "meta", "link", "col", "source", "wbr"), true);
-        $skipped = in_array($tag, array("script", "style", "select", "textarea", "head", "title"), true);
+        $skipped = in_array($tag, array("script", "style", "select", "textarea", "head", "title"), true)
+            || $this->paper && in_array($tag, array("header", "footer", "defheader", "deffooter"), true) && substr(rtrim($attrs), -1) !== "/";
+        if ($this->paper && !$closing) {
+            if (preg_match('/class\s*=\s*["\'][^"\']*\b(?:page-break|break-before|break-after|pagebreak)\b|(?:page-)?break-(?:before|after)\s*:\s*(?:always|page)/i', $attrs) || $tag === "pagebreak") $this->break = true;
+            if ($tag === "div" && preg_match('/class\s*=\s*["\'][^"\']*\bpage-(?:header|footer)\b/i', $attrs)) {
+                $this->skipDepth++;
+                $this->stack[] = array($tag, "", ++$this->ids, true);
+                return;
+            }
+        }
         if (!$closing) {
             if ($skipped && !$void) $this->skipDepth++;
             if ($tag === "br" && $this->capture) $this->capture[1] .= " ";
@@ -1728,13 +2566,14 @@ class ConverterHtml
         if ($this->capture && $this->capture[0] === $tag) {
             $text = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($this->capture[1]), ENT_QUOTES | ENT_HTML5, "UTF-8")));
             if ($text !== "" && !$this->capture[4]) {
-                $this->blocks[] = array($tag, $text, $this->capture[2], $this->capture[3]);
+                $this->blocks[] = array($tag, $text, $this->capture[2], $this->capture[3], $this->broke());
             }
             $this->capture = null;
         }
         // close up to the matching open tag (tolerates unclosed ones)
         for ($i = count($this->stack) - 1; $i >= 0; $i--) {
             if ($this->stack[$i][0] === $tag) {
+                if (isset($this->stack[$i][3])) $this->skipDepth--;   // the PDF's header or footer
                 array_splice($this->stack, $i);
                 break;
             }

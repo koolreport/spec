@@ -456,3 +456,87 @@ $r = convertReport('class SalesReport extends \koolreport\KoolReport {}', '<?php
 $cols = $r["spec"]["layout"][0]["columns"];
 check("convert: a date column's displayFormat becomes a date() format; its input pattern is not taken for an expression",
     $cols["m"] === array("type" => "datetime", "format" => "date(value, 'F, Y')") && $cols["d"] === array("type" => "date"), json_encode($cols));
+
+// The report's other views: the PDF's, the workbook's, and the script that exports them
+$views = array(
+    "SalesReport.php" => '<?php class SalesReport extends \koolreport\KoolReport { use \koolreport\export\Exportable; use \koolreport\excel\ExcelExportable;
+        protected function setup() { $this->src("db")->query("SELECT region, amount FROM orders")->pipe($this->dataStore("orders")); } }',
+    "SalesReport.view.php" => '<h1>Sales</h1><?php \koolreport\widgets\koolphp\Table::create(array("dataSource" => $this->dataStore("orders")));
+        \koolreport\widgets\koolphp\Card::create(array("title" => "Goal", "value" => 500)); ?>',
+    "SalesReportPdf.view.php" => '<html><body style="margin:0.5in 1in">
+        <div class="page-header" style="text-align:right"><i>Sales of 2025</i></div>
+        <div class="page-footer"><div>Page {pageNum} of {numPages}</div> {strange}</div>
+        <h1>Sales</h1><?php \koolreport\inputs\Select::create(array("name" => "region", "dataSource" => $this->dataStore("orders"), "dataBind" => "region")); ?>
+        <div class="row"><div class="col-md-4"><?php \koolreport\widgets\koolphp\Card::create(array("title" => "Goal", "value" => 500)); ?></div>
+        <div class="col-md-8"><?php \koolreport\widgets\google\ColumnChart::create(array("dataSource" => $this->dataStore("orders"))); ?></div></div>
+        <div class="page-break"></div>
+        <h2>Every order</h2><?php \koolreport\widgets\koolphp\Table::create(array("dataSource" => $this->dataStore("orders"))); ?></body></html>',
+    "SalesReportExcel.view.php" => '<?php $title = array("font" => array("bold" => true, "size" => 16, "color" => array("rgb" => "1f4e79"))); $sheet = "Sales: all/of them in a very long name"; ?>
+        <div sheet-name="<?php echo $sheet; ?>">
+        <div cell="A1" range="A1:F1" excelStyle=\'<?php echo json_encode($title); ?>\'>Sales</div>
+        <div cell="A3"><?php \koolreport\excel\Table::create(array("name" => "t", "dataSource" => "orders", "columns" => array("region", "amount" => array("type" => "number", "prefix" => "$")), "paging" => array(5, 1),
+            "excelStyle" => array("header" => array("font" => array("bold" => true))))); ?></div>
+        <div range="H3:N20"><?php \koolreport\excel\BarChart::create(array("excelDataSource" => "t", "direction" => "horizontal", "title" => "By region")); ?></div>
+        <div>After<b> it</b></div></div>
+        <div sheet-name="Other"><div><?php \koolreport\excel\PieChart3D::create(array("dataSource" => $this->dataStore("orders"))); ?></div>
+        <div><?php \koolreport\excel\Image::create(array("path" => "logo.png")); ?></div></div>',
+    "export.php" => '<?php require "SalesReport.php"; $report = new SalesReport; $secret = "tok-hunter2";
+        $report->run()->export("SalesReportPdf")->settings(array("phantomjs" => "/hidden/phantomjs"))->pdf(array("format" => "Letter", "orientation" => "landscape", "dpi" => 72))->toBrowser("x.pdf");
+        $report->run()->cloudExport("SalesReportPdf")->chromeHeadlessio($secret)->jpg()->toBrowser("x.jpg");',
+    "exportExcel.php" => '<?php $report->run()->exportToExcel("SalesReportExcel")->toBrowser("x.xlsx");',
+);
+$convert = function ($files) {
+    $r = Converter::convert($files);
+    $r["reasons"] = array_map(function ($s) { return $s["kind"] . ": " . $s["file"] . ": " . $s["reason"]; }, $r["skipped"]);
+    $r["json"] = json_decode(json_encode($r["spec"]), true);
+    return $r;
+};
+$r = $convert($views);
+$s = $r["json"];
+check("convert views: the page, the PDF and the workbook in one valid spec", Validator::validate($s, array("dataSources" => array("db" => array()))) === array() && count($s["layout"]) === 3, json_encode(Validator::validate($s, array("dataSources" => array("db" => array())))));
+check("convert views: the page offers what the scripts export", $s["layout"][0] === array("export" => array("pdf-1", "excel-1", "jpg-1")), json_encode($s["layout"][0]));
+check("convert views: paper from the script, margin, header and footer from the PDF's view", array_diff_key($s["exports"]["pdf-1"], array("layout" => 1)) == array("type" => "pdf", "paper" => "Letter", "orientation" => "landscape", "margin" => "0.5in", "header" => "Sales of 2025", "footer" => "Page {page} of {pages}"), json_encode($s["exports"]["pdf-1"]));
+check("convert views: the picture is of the PDF's view, without header and footer", $s["exports"]["jpg-1"] == array("type" => "jpg") + array_diff_key($s["exports"]["pdf-1"], array("header" => 1, "footer" => 1)));
+$pdf = $s["exports"]["pdf-1"]["layout"];
+check("convert views: the PDF's layout: no title twice, no input, its row, a page break before what follows", count($pdf) === 3 && count($pdf[0]["row"]) === 2 && !isset($pdf[0]["pageBreak"])
+    && $pdf[1] === array("heading" => "Every order", "pageBreak" => true) && $pdf[2]["widget"] === "Table" && !isset($pdf[2]["pageBreak"]), json_encode($pdf));
+check("convert views: both views share the data and the card's number", array_keys($s["data"]) === array("orders", "cards") && $s["data"]["cards"]["rows"] === array(array("goal" => 500)), json_encode($s["data"]));
+$x = $s["exports"]["excel-1"]["sheets"];
+check("convert views: sheets, with names Excel takes", count($x) === 2 && strlen($x[0]["name"]) <= 31 && strpos($x[0]["name"], "/") === false && $x[1]["name"] === "Other", json_encode(array_column($x, "name")));
+check("convert views: a sheet's title with its style, table, a chart on the table's data beside it, text after",
+    $x[0]["blocks"][0] === array("text" => "Sales", "bold" => true, "size" => 16, "color" => "#1F4E79", "width" => 6)
+    && $x[0]["blocks"][1]["limit"] === 5 && $x[0]["blocks"][1]["header"] === array("bold" => true) && $x[0]["blocks"][1]["columns"]["amount"]["prefix"] === "$"
+    && $x[0]["blocks"][2] === array("widget" => "BarChart", "data" => "orders", "title" => "By region", "columns" => array("region", "amount"), "width" => 7, "height" => 18, "place" => "right")
+    && $x[0]["blocks"][3] === array("text" => "After it"), json_encode($x[0]["blocks"]));
+check("convert views: what a workbook cannot show is listed", count($x[1]["blocks"]) === 1 && $x[1]["blocks"][0]["widget"] === "PieChart" && hasReason($r, "PieChart3D is converted as a flat chart") && hasReason($r, "Image has no spec form") && hasReason($r, "\"dpi\""), implode("\n", $r["reasons"]));
+check("convert views: no token or path of the export script in the result", strpos(json_encode($r), "hunter2") === false && strpos(json_encode($r), "/hidden/") === false);
+$r = $convert(array_intersect_key($views, array("SalesReport.php" => 1, "SalesReportPdf.view.php" => 1)));
+check("convert views: one view is the page, whatever its name", count($r["json"]["layout"]) >= 3 && !isset($r["json"]["exports"]) && $r["json"]["title"] === "Sales", json_encode($r["json"]));
+$same = array("SalesReportPdf.view.php" => $views["SalesReport.view.php"]) + $views;
+check("convert views: a PDF view like the page is left out: the PDF follows the page", !isset($convert($same)["json"]["exports"]["pdf-1"]["layout"]));
+$many = $convert(array("OldPdf.view.php" => "<p>Only this</p>", "SalesReportByRegionPdf.view.php" => '<div class="page-footer">Regions</div><h2>Regions</h2>', "Plain.view.php" => "<p>y</p>",
+    "SalesReportFlatExcel.view.php" => '<div sheet-name="Flat"><div><?php \koolreport\excel\Table::create(array("dataSource" => "orders", "columns" => array("region" => array("label" => "Where")))); ?></div></div>',
+    "more.php" => '<?php $doc = $report->run()->export("SalesReportByRegionPdf"); $doc->pdf(array("format" => "A5")); $report->export("SalesReport")->pdf(array("orientation" => "landscape")); $report->export("SalesReportPdf")->pdf(array("format" => "Letter", "orientation" => "landscape", "dpi" => 72));
+        $report->exportToODS("SalesReportFlatExcel")->toBrowser("a.ods"); $report->exportToBigCSV("SalesReportFlatExcel")->toBrowser("a.csv"); $report->export("Gone")->png();') + $views);
+$x = $many["json"]["exports"];
+check("convert many: an export for every view and file, the same one once, all linked", array_keys($x) === array("pdf-1", "pdf-2", "pdf-3", "pdf-4", "excel-1", "ods-1", "jpg-1", "csv-1") && $many["json"]["layout"][0]["export"] === array_keys($x)
+    && Validator::validate($many["json"], array("dataSources" => array("db" => array()))) === array(), json_encode(array_keys($x)) . json_encode(Validator::validate($many["json"], array("dataSources" => array("db" => array())))));
+$byPaper = array();
+foreach ($x as $k => $e) $byPaper[$k] = array(isset($e["title"]) ? $e["title"] : null, isset($e["paper"]) ? $e["paper"] : null, isset($e["footer"]) ? $e["footer"] : null, isset($e["layout"]) ? count($e["layout"]) : null);
+check("convert many: each PDF has its own title, paper, footer and items; one of the page follows it", $byPaper["pdf-3"] === array(null, "Letter", "Page {page} of {pages}", 3) && $byPaper["pdf-1"] === array("By region", "A5", "Regions", 1)
+    && $byPaper["pdf-2"] === array(null, null, null, null) && $x["pdf-2"]["orientation"] === "landscape" && $byPaper["pdf-4"] === array("Old", null, null, 1), json_encode($byPaper));
+check("convert many: an ODS of its own view, and a CSV of that view's table", $x["ods-1"]["sheets"][0]["name"] === "Flat" && $x["csv-1"] === array("type" => "csv", "data" => "orders", "columns" => array("region" => array("label" => "Where"))), json_encode(array($x["ods-1"], $x["csv-1"])));
+check("convert many: a view nobody exports, and one not given, are listed", hasReason($many, "a report has one page; this other view") && hasReason($many, 'the view "Gone" was not chosen with the report: its export was left out'), implode("\n", $many["reasons"]));
+$r = $convert(array("export.php" => $views["export.php"]) + array_slice($views, 0, 2));
+check("convert many: without its view an export follows the page, said once", $r["json"]["exports"] === array("pdf-1" => array("type" => "pdf", "paper" => "Letter", "orientation" => "landscape"), "jpg-1" => array("type" => "jpg", "paper" => "Letter", "orientation" => "landscape"))
+    && count(preg_grep('/"SalesReportPdf" was not chosen with the report: what exports it follows the page/', $r["reasons"])) === 1, json_encode($r["json"]["exports"]) . implode("\n", $r["reasons"]));
+$r = $convert(array("csv.php" => '<?php $r->exportToCSV(array("separator" => ";", "BOM" => true, "dataStores" => array("orders" => array("enclosure" => "\"", "showHeader" => false, "columns" => array("region", "amount" => array("label" => "Net", "footer" => "sum"))), "lost")));
+    $r->exportToJSON("orders", array("columns" => array("region"))); $r->exportToCSV("orders", array("fieldDelimiter" => "#"));') + array_slice($views, 0, 2));
+check("convert data files: separator, first line, columns and their names", $r["json"]["exports"] == array("csv-1" => array("type" => "csv", "data" => "orders", "delimiter" => ";", "columns" => array("region" => array(), "amount" => array("label" => "Net")), "header" => false),
+    "csv-2" => array("type" => "csv", "data" => "orders"), "json-1" => array("type" => "json", "data" => "orders", "columns" => array("region"))), json_encode($r["json"]["exports"]));
+check("convert data files: valid", Validator::validate(json_decode(json_encode($r["spec"]), true), array("dataSources" => array("db" => array()))) === array(), json_encode(Validator::validate(json_decode(json_encode($r["spec"]), true), array("dataSources" => array("db" => array())))));
+check("convert data files: what they cannot have is listed", hasReason($r, 'no "footer"') && hasReason($r, "a separator the spec does not have") && hasReason($r, '"lost", which was not converted') && hasReason($r, "how values are quoted"), implode("\n", $r["reasons"]));
+$r = $convert(array("export.php" => '<?php $v = $_GET["v"]; $report->export($v)->pdf(array("format" => "A3"));') + array_slice($views, 0, 3));
+check("convert many: a view named by a variable is the one no script names", count($r["json"]["exports"]) === 1 && $r["json"]["exports"]["pdf-1"]["paper"] === "A3" && isset($r["json"]["exports"]["pdf-1"]["layout"]), json_encode(array_keys($r["json"]["exports"])));
+$r = $convert(array("export.php" => '<?php $r = new SalesReport; $r->run()->exportToExcel(array("dataStores" => array("orders" => array("columns" => array("region")))))->toBrowser("a.xlsx");') + array_slice($views, 0, 2));
+check("convert views: exportToExcel(dataStores) makes a sheet for each", $r["json"]["exports"]["excel-1"]["sheets"] === array(array("name" => "orders", "blocks" => array(array("widget" => "Table", "data" => "orders", "columns" => array("region"))))) && $r["json"]["layout"][0]["export"] === array("excel-1"), json_encode($r["json"]));
