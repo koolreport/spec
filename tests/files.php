@@ -100,12 +100,12 @@ $done();
 // Workbooks of another type
 $otherSpec = mutate($fileSpec, "exports", array("ods-1" => array("type" => "ods"), "xls-1" => array("type" => "xls"), "x" => array("type" => "xlsx"),
     "own" => array("type" => "ods", "sheets" => array(
-        array("name" => "One", "blocks" => array(array("widget" => "LineChart", "data" => "orders", "columns" => array("day", "amount")), array("widget" => "Table", "data" => "orders", "place" => "right"))),
-        array("name" => "Only a chart", "blocks" => array(array("widget" => "PieChart", "data" => "orders", "columns" => array("day", "amount")))),
+        array("name" => "One", "layout" => array(array("widget" => "LineChart", "data" => "orders", "columns" => array("day", "amount")), array("widget" => "Table", "data" => "orders", "place" => "right"))),
+        array("name" => "Only a chart", "layout" => array(array("widget" => "PieChart", "data" => "orders", "columns" => array("day", "amount")))),
     ))));
 $otherSpec["layout"][0] = array("export" => array("ods-1", "xls-1", "own", "x"));
 check("ods, xls: valid", Validator::check($otherSpec) === array("errors" => array(), "warnings" => array()), json_encode(Validator::check($otherSpec)));
-$kinds = function ($name) use ($otherSpec) { return array_map(function ($s) { return array_column($s["blocks"], "kind"); }, Excel::book($otherSpec, $name)); };
+$kinds = function ($name) use ($otherSpec) { return array_map(function ($s) { return array_column($s["layout"], "kind"); }, Excel::book($otherSpec, $name)); };
 check("ods, xls: no charts, and it says so", $kinds("ods-1") === array(array("table")) && $kinds("own") === array(array("table"), array()) && $kinds("x") === array(array("table", "chart"))
     && Excel::warnings($otherSpec, "xls-1") === array(array("path" => "exports.xls-1", "message" => "A file of the type xls has no charts: only xlsx has."))
     && count(Excel::warnings($otherSpec, "own")) === 1 && Excel::warnings($otherSpec, "x") === array(), json_encode($kinds("own")));

@@ -386,7 +386,7 @@ class Converter
                 $settings = $store->value instanceof Expr\Array_ ? $store->value->items : array();
                 $pivot = isset($this->stores[$named]) && in_array("pivot", array_map(function ($s) { return key((array) $s); }, isset($this->stores[$named]["steps"]) ? $this->stores[$named]["steps"] : array()), true);
                 $block = $this->excelTable($pivot ? "PivotTable" : "Table", array_filter($settings), $named);
-                if ($block !== null) $sheets[] = array("name" => $this->sheetName($named, $sheets), "blocks" => array($block));
+                if ($block !== null) $sheets[] = array("name" => $this->sheetName($named, $sheets), "layout" => array($block));
             }
         }
         return $sheets;
@@ -495,7 +495,7 @@ class Converter
                     // a CSV of a workbook's view: its one table
                     $tables = array();
                     foreach ($sheets === null ? array() : $sheets["sheets"] as $sheet) {
-                        foreach ($sheet["blocks"] as $block) {
+                        foreach ($sheet["layout"] as $block) {
                             if (isset($block["widget"]) && $block["widget"] === "Table") $tables[] = $block;
                         }
                     }
@@ -675,10 +675,10 @@ class Converter
             }
             if (!$blocks) continue;
             $cells = $cells || array_filter(array_column($blocks, 0));
-            $sheets[] = array("name" => $this->sheetName(isset($sheet["attrs"]["sheet-name"]) ? $sheet["attrs"]["sheet-name"] : "Sheet" . ($i + 1), $sheets), "blocks" => $this->placed($blocks));
+            $sheets[] = array("name" => $this->sheetName(isset($sheet["attrs"]["sheet-name"]) ? $sheet["attrs"]["sheet-name"] : "Sheet" . ($i + 1), $sheets), "layout" => $this->placed($blocks));
         }
         if ($cells) {
-            $this->skip(null, "", "blocks at fixed cells (\"cell\", \"range\"): the spec places each one beside or below the one before it, so none covers another when there are more rows", "context");
+            $this->skip(null, "", "items at fixed cells (\"cell\", \"range\"): the spec places each one beside or below the one before it, so none covers another when there are more rows", "context");
         }
         if (!$sheets) {
             $this->skip(null, "", "nothing in the Excel view could be converted: the workbook follows the page");

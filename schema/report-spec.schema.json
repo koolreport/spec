@@ -508,7 +508,7 @@
                   "type": "object",
                   "required": [
                     "name",
-                    "blocks"
+                    "layout"
                   ],
                   "properties": {
                     "name": {
@@ -517,12 +517,12 @@
                       "type": "string",
                       "pattern": "^[^\\\\/?*:\\[\\]\\x00-\\x1F]{1,31}$"
                     },
-                    "blocks": {
-                      "title": "Blocks",
+                    "layout": {
+                      "title": "Layout",
                       "description": "What is on the sheet, in order. A sheet that shows nothing is left out of the file",
                       "type": "array",
                       "items": {
-                        "$ref": "#/$defs/excelBlock"
+                        "$ref": "#/$defs/excelItem"
                       }
                     },
                     "id": {
@@ -545,7 +545,7 @@
               }
             },
             "additionalProperties": false,
-            "x-example": "`{\"type\": \"xlsx\", \"sheets\": [{\"name\": \"Sales\", \"blocks\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]}`"
+            "x-example": "`{\"type\": \"xlsx\", \"sheets\": [{\"name\": \"Sales\", \"layout\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]}`"
           },
           {
             "title": "CSV",
@@ -2090,7 +2090,7 @@
     },
     "excelPlace": {
       "title": "Place",
-      "description": "Where the block goes: \"right\" of the block before it, \"under\" it, or, when not given, below everything above it. Cells are worked out from the rows there are when the file is made, so blocks never cover each other",
+      "description": "Where the item goes: \"right\" of the item before it, \"under\" it, or, when not given, below everything above it. Cells are worked out from the rows there are when the file is made, so items never cover each other",
       "enum": [
         "right",
         "under"
@@ -2173,7 +2173,7 @@
       },
       "additionalProperties": false
     },
-    "excelBlock": {
+    "excelItem": {
       "oneOf": [
         {
           "type": "object",

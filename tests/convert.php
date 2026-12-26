@@ -504,11 +504,11 @@ check("convert views: both views share the data and the card's number", array_ke
 $x = $s["exports"]["excel-1"]["sheets"];
 check("convert views: sheets, with names Excel takes", count($x) === 2 && strlen($x[0]["name"]) <= 31 && strpos($x[0]["name"], "/") === false && $x[1]["name"] === "Other", json_encode(array_column($x, "name")));
 check("convert views: a sheet's title with its style, table, a chart on the table's data beside it, text after",
-    $x[0]["blocks"][0] === array("text" => "Sales", "bold" => true, "size" => 16, "color" => "#1F4E79", "width" => 6)
-    && $x[0]["blocks"][1]["limit"] === 5 && $x[0]["blocks"][1]["header"] === array("bold" => true) && $x[0]["blocks"][1]["columns"]["amount"]["prefix"] === "$"
-    && $x[0]["blocks"][2] === array("widget" => "BarChart", "data" => "orders", "title" => "By region", "columns" => array("region", "amount"), "width" => 7, "height" => 18, "place" => "right")
-    && $x[0]["blocks"][3] === array("text" => "After it"), json_encode($x[0]["blocks"]));
-check("convert views: what a workbook cannot show is listed", count($x[1]["blocks"]) === 1 && $x[1]["blocks"][0]["widget"] === "PieChart" && hasReason($r, "PieChart3D is converted as a flat chart") && hasReason($r, "Image has no spec form") && hasReason($r, "\"dpi\""), implode("\n", $r["reasons"]));
+    $x[0]["layout"][0] === array("text" => "Sales", "bold" => true, "size" => 16, "color" => "#1F4E79", "width" => 6)
+    && $x[0]["layout"][1]["limit"] === 5 && $x[0]["layout"][1]["header"] === array("bold" => true) && $x[0]["layout"][1]["columns"]["amount"]["prefix"] === "$"
+    && $x[0]["layout"][2] === array("widget" => "BarChart", "data" => "orders", "title" => "By region", "columns" => array("region", "amount"), "width" => 7, "height" => 18, "place" => "right")
+    && $x[0]["layout"][3] === array("text" => "After it"), json_encode($x[0]["layout"]));
+check("convert views: what a workbook cannot show is listed", count($x[1]["layout"]) === 1 && $x[1]["layout"][0]["widget"] === "PieChart" && hasReason($r, "PieChart3D is converted as a flat chart") && hasReason($r, "Image has no spec form") && hasReason($r, "\"dpi\""), implode("\n", $r["reasons"]));
 check("convert views: no token or path of the export script in the result", strpos(json_encode($r), "hunter2") === false && strpos(json_encode($r), "/hidden/") === false);
 $r = $convert(array_intersect_key($views, array("SalesReport.php" => 1, "SalesReportPdf.view.php" => 1)));
 check("convert views: one view is the page, whatever its name", count($r["json"]["layout"]) >= 3 && !isset($r["json"]["exports"]) && $r["json"]["title"] === "Sales", json_encode($r["json"]));
@@ -539,4 +539,4 @@ check("convert data files: what they cannot have is listed", hasReason($r, 'no "
 $r = $convert(array("export.php" => '<?php $v = $_GET["v"]; $report->export($v)->pdf(array("format" => "A3"));') + array_slice($views, 0, 3));
 check("convert many: a view named by a variable is the one no script names", count($r["json"]["exports"]) === 1 && $r["json"]["exports"]["pdf-1"]["paper"] === "A3" && isset($r["json"]["exports"]["pdf-1"]["layout"]), json_encode(array_keys($r["json"]["exports"])));
 $r = $convert(array("export.php" => '<?php $r = new SalesReport; $r->run()->exportToExcel(array("dataStores" => array("orders" => array("columns" => array("region")))))->toBrowser("a.xlsx");') + array_slice($views, 0, 2));
-check("convert views: exportToExcel(dataStores) makes a sheet for each", $r["json"]["exports"]["excel-1"]["sheets"] === array(array("name" => "orders", "blocks" => array(array("widget" => "Table", "data" => "orders", "columns" => array("region"))))) && $r["json"]["layout"][0]["export"] === array("excel-1"), json_encode($r["json"]));
+check("convert views: exportToExcel(dataStores) makes a sheet for each", $r["json"]["exports"]["excel-1"]["sheets"] === array(array("name" => "orders", "layout" => array(array("widget" => "Table", "data" => "orders", "columns" => array("region"))))) && $r["json"]["layout"][0]["export"] === array("excel-1"), json_encode($r["json"]));

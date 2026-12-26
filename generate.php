@@ -6,7 +6,7 @@
  * - the reference blocks of docs/SPEC.md, between <!-- spec:NAME:start --> and <!-- spec:NAME:end --> markers.
  *
  * Besides standard keywords the schema carries "x-" keywords, which JSON Schema validators ignore:
- * x-kind (what an Excel block is), x-process (the KoolReport process of a step or join), x-phrases (words for each value of an enum, used by the
+ * x-kind (what an item of an Excel sheet is), x-process (the KoolReport process of a step or join), x-phrases (words for each value of an enum, used by the
  * explanation and the docs), x-labels, x-controls, x-prefixes, x-names, and x-doc / x-doc-also / x-example / x-rows
  * (the docs table cells). In x-doc, {codes:NAME} is the list NAME as `a` `b` and {list:NAME} as a b.
  *
@@ -82,7 +82,7 @@ foreach ($def('$defs/store')["oneOf"] as $form) {
 $excelBlocks = array();
 $excelWidgets = array();
 $blockRows = array();
-foreach ($def('$defs/excelBlock')["oneOf"] as $form) {
+foreach ($def('$defs/excelItem')["oneOf"] as $form) {
     $kind = $form["x-kind"];
     $excelBlocks[$kind] = array_keys($form["properties"]);
     if (isset($form["properties"]["widget"])) {
@@ -130,14 +130,14 @@ $vocabulary = array(
     "ORIENTATIONS" => $def("$pdf/orientation")["enum"],
     "MARGIN_PATTERN" => $def("$pdf/margin")["pattern"],
     "ONLY" => $def('$defs/only')["enum"],
-    // The blocks of an Excel sheet: the keys each kind takes, by its first key or its widgets
+    // The items of an Excel sheet: the keys each kind takes, by its first key or its widgets
     "EXCEL_BLOCKS" => $excelBlocks,
     "EXCEL_WIDGETS" => $excelWidgets,
     "EXCEL_COLUMN_KEYS" => array_keys($def('$defs/excelColumn/properties')),
-    "EXCEL_FIGURE_KEYS" => array_keys($oneOf('$defs/excelBlock', "figures")["properties"]["figures"]["items"]["properties"]),
-    "EXCEL_FORMAT_KEYS" => array_keys($oneOf('$defs/excelBlock', "figures")["properties"]["figures"]["items"]["properties"]["format"]["properties"]),
+    "EXCEL_FIGURE_KEYS" => array_keys($oneOf('$defs/excelItem', "figures")["properties"]["figures"]["items"]["properties"]),
+    "EXCEL_FORMAT_KEYS" => array_keys($oneOf('$defs/excelItem', "figures")["properties"]["figures"]["items"]["properties"]["format"]["properties"]),
     "EXCEL_PLACES" => $def('$defs/excelPlace')["enum"],
-    "EXCEL_LEGENDS" => end($def('$defs/excelBlock')["oneOf"])["properties"]["legend"]["enum"],
+    "EXCEL_LEGENDS" => end($def('$defs/excelItem')["oneOf"])["properties"]["legend"]["enum"],
     "WIDGET_PREFIXES" => $widget["widget"]["x-prefixes"],
     "WIDGET_NAMES" => $widget["widget"]["x-names"],
     // Keys of a widget node that are the spec's own; every other key is a setting of the widget
@@ -254,7 +254,7 @@ $blocks = array(
     "params" => $table(array("key", "what"), $rows($param, ", ")),
     "nodes" => $table(array("node", "example"), $nodes),
     "exports" => $table(array("type", "example", "takes"), $exportRows),
-    "excel" => $table(array("block", "example"), $blockRows),
+    "excel" => $table(array("item", "example"), $blockRows),
     "widgets" => wordwrap("Widget names: $names, or `prefix.ClassName` with the prefixes $prefixes (e.g. `google.ColumnChart`, "
         . "`chartjs.LineChart`, `apexcharts.DonutChart`, `datagrid.DataTables`, `pivot.PivotTable`). A full `koolreport\\...` "
         . "class name also works. Pro widgets need their package installed.", 114) . "\n",

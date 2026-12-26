@@ -5,6 +5,8 @@
  *
  *   Columns::reads($step)               the columns a step reads
  *   Columns::makes($step)               the new columns a step makes
+ *   Columns::names($step)               every column name a step's settings hold, and where
+ *   Columns::namedBy($node)             the same for a widget, or an item of an Excel sheet
  *   Columns::after($step, $columns)     the columns after a step, or null when they are not known (a pivot names
  *                                       its columns after values; an extension step is not known)
  *   Columns::known($spec, $options)     per store, the columns known without running the spec (inline rows,
@@ -167,6 +169,181 @@ class Columns
     }
 
     /**
+     * Every column name in a step's settings, read or new, with its place. Wider than reads() and makes(): also the
+     * columns of "meta", "rowNumber" and "appendRows", which need not be there before.
+     *
+     * @param array $step      One step
+     * @param array $functions Names of the expression functions registered in PHP
+     *
+     * @return array list of array(path within the step, column name, whether it is a new column's name)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function names($step, $functions = array())
+    {
+        $kind = Registry::stepName($step);
+        $p = $kind !== null ? $step[$kind] : null;
+        if (is_string($p) && in_array($kind, array("only", "remove", "trim", "jsonSpread"), true)) {
+            return array(array($kind, $p, false));
+        }
+        if (!is_array($p)) {
+            return array();
+        }
+        $out = array();
+        $keys = function ($map, $new = false, $at = "") use (&$out, $kind) {
+            foreach (array_keys($map) as $name) {
+                $out[] = array("$kind$at.$name", (string)$name, $new);
+            }
+        };
+        switch ($kind) {
+        case "filter":
+            foreach ($p as $i => $cond) {
+                if (is_array($cond) && isset($cond[0])) {
+                    $out[] = array("filter[$i][0]", $cond[0], false);
+                }
+            }
+            break;
+        case "group":
+        case "cube":
+        case "textCase":
+            foreach ($p as $key => $columns) {
+                $out = array_merge($out, static::listed("$kind.$key", $columns));
+            }
+            break;
+        case "pivot":
+            foreach (array("rows", "columns", "row", "column") as $key) {
+                $out = array_merge($out, static::listed("pivot.$key", isset($p[$key]) ? $p[$key] : array()));
+            }
+            foreach (isset($p["aggregates"]) && is_array($p["aggregates"]) ? $p["aggregates"] : array() as $key => $columns) {
+                $out = array_merge($out, static::listed("pivot.aggregates.$key", $columns));
+            }
+            break;
+        case "sort":
+        case "meta":
+        case "timeBucket":
+        case "numberRange":
+        case "valueMap":
+        case "dateFormat":
+        case "numberBucket":
+            $keys($p);
+            break;
+        case "rowNumber":
+            $keys($p, true);
+            break;
+        case "rename":
+            $keys($p);
+            foreach ($p as $old => $new) {
+                $out[] = array("rename.$old", $new, true);
+            }
+            break;
+        case "copy":
+        case "accumulate":
+        case "difference":
+        case "aggregate":
+            $keys($p, true);
+            foreach ($p as $new => $from) {
+                $out[] = array("$kind.$new", $kind !== "aggregate" ? $from : (is_array($from) && isset($from[1]) ? $from[1] : null), false);
+            }
+            break;
+        case "calculate":
+            $keys($p, true);
+            foreach ($p as $new => $expr) {
+                foreach (static::inExpression($expr, $functions) as $name) {
+                    $out[] = array("calculate.$new", $name, false);
+                }
+            }
+            break;
+        case "only":
+        case "remove":
+        case "trim":
+            $out = static::listed($kind, $p);
+            break;
+        case "jsonSpread":
+            if ($p && array_keys($p) === range(0, count($p) - 1)) {
+                $out = static::listed($kind, $p);
+            } else {
+                $keys($p);
+            }
+            break;
+        case "appendRows":
+            if ($p && array_keys($p) === range(0, count($p) - 1)) {
+                foreach ($p as $i => $row) {
+                    $keys(is_array($row) ? $row : array(), false, "[$i]");
+                }
+            } else {
+                $keys($p);
+            }
+            break;
+        }
+        return array_values(array_filter($out, function ($n) { return is_string($n[1]); }));
+    }
+
+    /**
+     * The column names in the settings of a widget, or of an item of an Excel sheet, with their places. A Card's value
+     * is left out: the Validator checks it by itself.
+     *
+     * @param array $node      The widget
+     * @param array $functions Names of the expression functions registered in PHP
+     *
+     * @return array list of array(path within the widget, column name, false)
+     *
+     * @internal Not part of the stable API: it may change in a 1.x release
+     */
+    public static function namedBy($node, $functions = array())
+    {
+        $out = array();
+        foreach (array("columns", "sorting", "grouping", "removeDuplicate", "rowspan") as $key) {
+            $value = isset($node[$key]) ? $node[$key] : null;
+            if (is_string($value)) {
+                $out[] = array($key, $value, false);
+            }
+            foreach (is_array($value) ? $value : array() as $k => $v) {
+                if (is_int($k)) {
+                    $out[] = array("{$key}[$k]", $v, false);
+                    continue;
+                }
+                $out[] = array("$key.$k", $k, false);
+                if ($key === "columns" && is_array($v)) {
+                    foreach (static::inExpression(isset($v["format"]) ? $v["format"] : null, $functions) as $name) {
+                        $out[] = array("columns.$k.format", $name, false);
+                    }
+                    $out = array_merge($out, static::listed("columns.$k.combination", isset($v["combination"]) ? $v["combination"] : array()));
+                }
+            }
+        }
+        foreach (isset($node["series"]) && is_array($node["series"]) ? $node["series"] : array() as $i => $columns) {
+            $out = array_merge($out, is_array($columns) && isset($columns[0]) ? static::listed("series[$i]", $columns) : array());
+        }
+        foreach (isset($node["drill"]["set"]) && is_array($node["drill"]["set"]) ? $node["drill"]["set"] : array() as $param => $column) {
+            $out[] = array("drill.set.$param", $column, false);
+        }
+        return array_values(array_filter($out, function ($n) { return is_string($n[1]); }));
+    }
+
+    /** A column, or a list of them, as names() gives them */
+    private static function listed($path, $columns)
+    {
+        if (!is_array($columns)) {
+            return array(array($path, $columns, false));
+        }
+        $out = array();
+        foreach ($columns as $i => $name) {
+            $out[] = array("{$path}[$i]", $name, false);
+        }
+        return $out;
+    }
+
+    /** The columns an expression reads; none when it is not a valid one, which the Validator reports */
+    private static function inExpression($expr, $functions)
+    {
+        try {
+            return is_string($expr) ? Expression::columns(Expression::parse($expr, $functions)) : array();
+        } catch (SpecException $e) {
+            return array();
+        }
+    }
+
+    /**
      * Whether the columns after the step are named after values
      *
      * @param array $step One step
@@ -216,7 +393,7 @@ class Columns
         case "only":
             return is_array($p) ? array_values(array_filter($p, "is_string")) : null;
         case "remove":
-            return is_array($p) ? array_values(array_diff($columns, $p)) : null;
+            return is_array($p) ? array_values(array_diff($columns, array_filter($p, "is_string"))) : null;
         case "group":
             return is_array($p) ? Registry::groupColumns($p) : null;
         }
@@ -264,8 +441,8 @@ class Columns
             } elseif (isset($def["from"]) && is_string($def["from"])) {
                 $columns = isset($end[$def["from"]]) ? $end[$def["from"]] : null;
             } elseif (isset($def["join"]) && is_array($def["join"])) {
-                $l = isset($def["join"]["left"], $end[$def["join"]["left"]]) ? $end[$def["join"]["left"]] : null;
-                $r = isset($def["join"]["right"], $end[$def["join"]["right"]]) ? $end[$def["join"]["right"]] : null;
+                $l = isset($def["join"]["left"]) && is_string($def["join"]["left"]) && isset($end[$def["join"]["left"]]) ? $end[$def["join"]["left"]] : null;
+                $r = isset($def["join"]["right"]) && is_string($def["join"]["right"]) && isset($end[$def["join"]["right"]]) ? $end[$def["join"]["right"]] : null;
                 $columns = $l !== null && $r !== null ? array_values(array_unique(array_merge($l, $r))) : null;
             }
             $stages = array(array("step" => null, "columns" => $list($columns)));

@@ -529,17 +529,17 @@ class Registry
         }
         foreach (isset($export["sheets"]) && is_array($export["sheets"]) ? $export["sheets"] : array() as $i => $sheet) {
             $sheet = static::dropEditorKeys($sheet);
-            foreach (is_array($sheet) && isset($sheet["blocks"]) && is_array($sheet["blocks"]) ? $sheet["blocks"] : array() as $j => $block) {
-                $sheet["blocks"][$j] = static::nodeWithoutEditorKeys($block);
+            foreach (is_array($sheet) && isset($sheet["layout"]) && is_array($sheet["layout"]) ? $sheet["layout"] : array() as $j => $block) {
+                $sheet["layout"][$j] = static::nodeWithoutEditorKeys($block);
                 if (is_array($block) && isset($block["header"])) {
-                    $sheet["blocks"][$j]["header"] = static::dropEditorKeys($block["header"]);
+                    $sheet["layout"][$j]["header"] = static::dropEditorKeys($block["header"]);
                 }
                 foreach (is_array($block) && isset($block["figures"]) && is_array($block["figures"]) ? $block["figures"] : array() as $k => $figure) {
                     $figure = static::dropEditorKeys($figure);
                     if (is_array($figure) && isset($figure["format"])) {
                         $figure["format"] = static::dropEditorKeys($figure["format"]);
                     }
-                    $sheet["blocks"][$j]["figures"][$k] = $figure;
+                    $sheet["layout"][$j]["figures"][$k] = $figure;
                 }
             }
             $export["sheets"][$i] = $sheet;

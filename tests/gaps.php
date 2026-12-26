@@ -121,6 +121,32 @@ $report->run();
 $html = $report->render(true);
 check("headerMap: the pivot header reads as mapped", preg_match("/pivot-data-field-content'>\\s*Revenue\\s*</", $html) === 1);
 
+// ---------------------------------------------------------------- a PivotTable's measures and dimensions are those of its step
+
+$shown = function ($settings, $aggregates = array("sum" => array("amount"), "count" => "amount, customer")) use ($orders) {
+    return array("version" => 1, "params" => array("dim" => array("type" => "string", "default" => "customer")),
+        "data" => array("p" => array("rows" => $orders, "steps" => array(array("pivot" => array("rows" => array("customer"), "aggregates" => $aggregates))))),
+        "layout" => array(array("row" => array(array("widget" => "PivotTable", "data" => "p") + $settings))));
+};
+foreach (array("amount - sum", "amount - count", "customer - count") as $name) {
+    $errors = errorsFor($shown(array("measures" => array($name), "rowDimension" => "row", "columnDimension" => "column")), array("strict" => true));
+    check("pivot: the measure $name is there", !$errors, implode("; ", $errors));
+}
+foreach (array("@dim", "amuont - sum", "amount", "customer - sum") as $name) {
+    check("pivot: no measure $name", hasError(errorsFor($shown(array("measures" => array("amount - sum", $name)))), "layout[0].row[0].measures[1]",
+        "there is no measure \"$name\"; the pivot step of \"p\" makes: amount - sum, amount - count, customer - count"));
+}
+check("pivot: a measure with settings is found by its name", !errorsFor($shown(array("measures" => array("amount - sum" => array("prefix" => "$"))))));
+check("pivot: and refused by its name", hasError(errorsFor($shown(array("measures" => array("x - sum" => array("prefix" => "$"))))), "layout[0].row[0].measures.x - sum", "there is no measure"));
+foreach (array("rowDimension", "columnDimension") as $key) {
+    foreach (array("@dim", "customer") as $name) {
+        check("pivot: $key is no column ($name)", hasError(errorsFor($shown(array($key => $name))), "layout[0].row[0].$key", "must be \"row\" or \"column\""));
+    }
+}
+$sheet = $shown(array());
+$sheet["exports"] = array("x" => array("type" => "xlsx", "sheets" => array(array("name" => "A", "layout" => array(array("widget" => "PivotTable", "data" => "p", "measures" => array("@dim")))))));
+check("pivot: the same on an Excel sheet", hasError(errorsFor($sheet), "exports.x.sheets[0].layout[0].measures[0]", "there is no measure"));
+
 // ---------------------------------------------------------------- S4 (core) the minus sign before the prefix
 
 $money = array("type" => "number", "prefix" => "$", "decimals" => 0);

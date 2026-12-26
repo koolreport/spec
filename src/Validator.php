@@ -158,9 +158,9 @@ class Validator
             if (is_array($sheet) && array_key_exists("id", $sheet)) {
                 $found[$path] = $sheet["id"];
             }
-            foreach (is_array($sheet) && isset($sheet["blocks"]) && is_array($sheet["blocks"]) ? $sheet["blocks"] : array() as $j => $block) {
+            foreach (is_array($sheet) && isset($sheet["layout"]) && is_array($sheet["layout"]) ? $sheet["layout"] : array() as $j => $block) {
                 if (is_array($block) && array_key_exists("id", $block)) {
-                    $found["$path.blocks[$j]"] = $block["id"];
+                    $found["$path.layout[$j]"] = $block["id"];
                 }
             }
         }
@@ -291,6 +291,7 @@ class Validator
         }
         $readers = array_key_exists("exports", $spec) ? $this->checkExports($spec["exports"], $data, $layout) : array();
         $this->decideAllWarnings($data, array_merge(array_values(Registry::layoutNodes($layout)), $readers));
+        $this->checkInputsAsColumns($data, $layout, isset($spec["exports"]) && is_array($spec["exports"]) ? $spec["exports"] : array());
         // Columns known without running (inline rows, declared dataset columns, the stores they feed): a step reading
         // a column that is not there, a chart given one column. Only on a spec with no errors, which it can read.
         if (!$this->errors) {
@@ -298,6 +299,107 @@ class Validator
                 $this->warning($p["path"], $p["message"]);
             }
         }
+    }
+
+    /**
+     * "@dim" where a column is named: an input gives a value and does not choose a column, so the report would run on a
+     * column that is not there (a "group" by it gives one row). An error for a declared input, unless the data is known to
+     * have a column of that very name; a new column may not take such a name. Any other "@name" is taken as a column's
+     * name (data made from XML has them), with a warning where the columns are not known.
+     */
+    protected function checkInputsAsColumns($data, $layout, $exports)
+    {
+        $functions = $this->extensionNames("functions");
+        $extensions = $this->extensionNames("steps");
+        $found = array();   // list of array(path, name, new, stores, the number of steps before it, or null for all)
+        $add = function ($path, $names, $stores, $steps = null) use (&$found) {
+            foreach ($names as $n) {
+                if (is_string($n[1]) && $this->inputNamed($n[1]) !== null) {
+                    $found[] = array($path . $n[0], $n[1], $n[2], $stores, $steps);
+                }
+            }
+        };
+        foreach ($data as $store => $def) {
+            foreach (isset($def["steps"]) && is_array($def["steps"]) ? array_values($def["steps"]) : array() as $i => $step) {
+                if (is_array($step) && !in_array(Registry::stepName($step), $extensions, true)) {
+                    $add("data.$store.steps[$i].", Columns::names($step, $functions), array($store), $i);
+                }
+            }
+            foreach (isset($def["join"]["on"]) && is_array($def["join"]["on"]) ? $def["join"]["on"] : array() as $left => $right) {
+                $add("data.$store.join.on.$left", array(array("", (string)$left, false)), array(isset($def["join"]["left"]) ? $def["join"]["left"] : null));
+                $add("data.$store.join.on.$left", array(array("", $right, false)), array(isset($def["join"]["right"]) ? $def["join"]["right"] : null));
+            }
+        }
+        foreach ($this->paramDefs as $name => $def) {
+            foreach (array("value", "label") as $key) {
+                if (isset($def["options"]["data"], $def["options"][$key])) {
+                    $add("params.$name.options.$key", array(array("", $def["options"][$key], false)), array($def["options"]["data"]));
+                }
+            }
+        }
+        $nodes = Registry::layoutNodes($layout);
+        foreach ($exports as $name => $export) {
+            if (isset($export["layout"])) {
+                $nodes += Registry::layoutNodes($export["layout"], "exports.$name.layout");
+            }
+            if (isset($export["type"]) && is_string($export["type"]) && isset(Vocabulary::EXPORT_TYPES[$export["type"]]) && Exports::isData($export)) {
+                $nodes["exports.$name"] = $export;
+            }
+            foreach (isset($export["sheets"]) && is_array($export["sheets"]) ? $export["sheets"] : array() as $i => $sheet) {
+                foreach (isset($sheet["layout"]) && is_array($sheet["layout"]) ? $sheet["layout"] : array() as $j => $item) {
+                    $path = "exports.$name.sheets[$i].layout[$j]";
+                    $nodes[$path] = $item;
+                    foreach (isset($item["figures"]) && is_array($item["figures"]) ? $item["figures"] : array() as $k => $figure) {
+                        foreach (array("value", "baseValue") as $key) {
+                            if (isset($figure[$key])) {
+                                $add("$path.figures[$k].$key", array(array("", $figure[$key], false)), array(isset($figure["data"]) ? $figure["data"] : null));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        foreach ($nodes as $path => $node) {
+            if (is_array($node) && !isset($node["extension"])) {
+                $add("$path.", Columns::namedBy($node, $functions), array(isset($node["data"]) ? $node["data"] : null));
+            }
+        }
+        $known = $found ? Columns::known($this->spec, $this->options) : array();
+        foreach ($found as $f) {
+            list($path, $name, $new, list($store), $steps) = $f;
+            $columns = array();
+            if (is_string($store) && isset($known[$store])) {
+                $columns = array_column($steps === null ? $known[$store]["columns"] : $known[$store]["stages"][$steps]["columns"], "name");
+            }
+            $input = $this->inputNamed($name);
+            if (isset($this->paramDefs[$input])) {
+                if ($new || !in_array($name, $columns, true)) {
+                    $this->error($path, $this->inputAsColumn($name, preg_match('/steps\[\d+\]\.filter\[/', $path) ? "filter"
+                        : (preg_match('/\.calculate\.|\.format$/', $path) && !$new ? "expression" : "")));
+                }
+            } elseif (!$new && !$columns) {
+                $this->warning($path, "\"$name\" is read as the name of a column: \"$input\" is not an input of this report");
+            }
+        }
+    }
+
+    /**
+     * The input a text written as a reference ("@dim", "@period.start") names, declared or not; null for other texts
+     */
+    protected function inputNamed($text)
+    {
+        return is_string($text) && preg_match('/^@([A-Za-z_][A-Za-z0-9_]*)(\.\w+)?$/D', $text, $m) ? $m[1] : null;
+    }
+
+    protected function inputAsColumn($name, $where = "")
+    {
+        $input = $this->inputNamed($name);
+        $instead = array(
+            "filter" => "name the column first, and put the input third as the value: [\"column\", \"=\", \"$name\"]",
+            "expression" => "for its value write param('" . substr($name, 1) . "')",
+            "" => "write the name of the column. An input gives a value: in a filter, a \"limit\", the \"params\" of a query or dataset, or as {" . $input . "} in a text",
+        );
+        return "\"$name\" is the input \"$input\", and an input cannot be used as a column here; " . $instead[$where];
     }
 
     /**
@@ -367,9 +469,44 @@ class Validator
             $this->error("$path.data", "\"" . $node["data"] . "\" has a \"pivot\" step, whose result only a PivotTable can show. For a "
                 . "table or chart with one column per value, use {\"cube\": {\"row\": column, \"column\": column, \"sum\": column}} instead");
         }
+        if ($pivotWidget && $pivoted) {
+            $this->checkPivotNames($path, $node, $last["pivot"]);
+        }
         if ($pivotWidget && !$pivoted) {
             $this->error("$path.data", "a PivotTable shows a store whose last step is \"pivot\" (rows, columns, aggregates); \""
                 . $node["data"] . "\" has none. Add {\"pivot\": {\"rows\": [...], \"columns\": [...], \"aggregates\": {\"sum\": [...]}}}, or show it with a Table");
+        }
+    }
+
+    /**
+     * The measures and dimensions a PivotTable names, against those its pivot step makes: a wrong name
+     * is no error in koolreport/pivot, it shows "-" in every cell, or the total alone
+     */
+    protected function checkPivotNames($path, $node, $pivot)
+    {
+        foreach (array("rowDimension", "columnDimension") as $key) {
+            if (isset($node[$key]) && is_string($node[$key]) && !in_array($node[$key], array("row", "column"), true)) {
+                $this->error("$path.$key", "must be \"row\" or \"column\": the \"rows\" or the \"columns\" of the pivot step, not the name of a column");
+            }
+        }
+        $made = array();
+        foreach (is_array($pivot) && isset($pivot["aggregates"]) && is_array($pivot["aggregates"]) ? $pivot["aggregates"] : array() as $operator => $columns) {
+            foreach (is_string($columns) ? explode(",", $columns) : (is_array($columns) ? $columns : array()) as $column) {
+                if (is_string($column)) {
+                    $made[] = trim($column) . " - " . trim(strtolower($operator));
+                }
+            }
+        }
+        if (!$made || !isset($node["measures"]) || !is_array($node["measures"])) {
+            return;
+        }
+        foreach ($node["measures"] as $key => $measure) {
+            // "amount - sum", or "amount - sum": {settings}
+            $name = is_array($measure) ? $key : $measure;
+            if (is_string($name) && !in_array($name, $made, true)) {
+                $this->error("$path.measures" . (is_int($key) ? "[$key]" : ".$key"), "there is no measure \"$name\"; the pivot step of \"" . $node["data"]
+                    . "\" makes: " . implode(", ", $made));
+            }
         }
     }
 
@@ -633,7 +770,7 @@ class Validator
     protected function checkSheets($at, $sheets, $data)
     {
         if (!$this->isList($sheets) || !$sheets) {
-            $this->error($at, "must be a list of sheets: [{\"name\": \"Sales\", \"blocks\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]; without \"sheets\" the workbook follows the page");
+            $this->error($at, "must be a list of sheets: [{\"name\": \"Sales\", \"layout\": [{\"widget\": \"Table\", \"data\": \"orders\"}]}]; without \"sheets\" the workbook follows the page");
             return array();
         }
         $names = array("chart_data" => true, "history" => true);   // koolreport/excel's own sheet, and a name Excel keeps for itself
@@ -641,10 +778,14 @@ class Validator
         foreach ($sheets as $i => $sheet) {
             $path = "{$at}[$i]";
             if (!$this->isObject($sheet)) {
-                $this->error($path, "must be an object: {\"name\": \"Sales\", \"blocks\": [...]}");
+                $this->error($path, "must be an object: {\"name\": \"Sales\", \"layout\": [...]}");
                 continue;
             }
-            $this->checkKeys($path, $sheet, array("name", "blocks", "id"));
+            if (array_key_exists("blocks", $sheet) && !array_key_exists("layout", $sheet)) {
+                $this->error("$path.blocks", "is called \"layout\": {\"name\": \"Sales\", \"layout\": [...]}");
+                continue;
+            }
+            $this->checkKeys($path, $sheet, array("name", "layout", "id"));
             $name = isset($sheet["name"]) ? $sheet["name"] : null;
             if (!is_string($name) || trim($name) === "" || mb_strlen($name, "UTF-8") > 31 || preg_match('/[\\\\\/?*:\[\]\x00-\x1F]|^\'|\'$/', $name)) {
                 $this->error("$path.name", "the sheet's tab: a text of at most 31 characters without \\ / ? * : [ ], not starting or ending with '");
@@ -653,12 +794,12 @@ class Validator
             } else {
                 $names[mb_strtolower($name, "UTF-8")] = $path;
             }
-            if (!isset($sheet["blocks"]) || !$this->isList($sheet["blocks"])) {
-                $this->error("$path.blocks", "required: a list of blocks ([] for none yet)");
+            if (!isset($sheet["layout"]) || !$this->isList($sheet["layout"])) {
+                $this->error("$path.layout", "required: a list of what the sheet shows ([] for nothing yet)");
                 continue;
             }
-            foreach ($sheet["blocks"] as $j => $block) {
-                $readers = array_merge($readers, $this->checkBlock("$path.blocks[$j]", $block, $data));
+            foreach ($sheet["layout"] as $j => $block) {
+                $readers = array_merge($readers, $this->checkBlock("$path.layout[$j]", $block, $data));
             }
         }
         return $readers;
@@ -1825,7 +1966,9 @@ class Validator
         }
         foreach (array("value", "baseValue") as $key) {
             if (isset($node[$key]) && !is_numeric($node[$key]) && !(is_string($node[$key]) && preg_match('/^\w+$/', $node[$key]))) {
-                $this->error("$path.$key", "a number, or the name of a column of the data store (its first row is shown)");
+                $input = $this->inputNamed($node[$key]);
+                $this->error("$path.$key", $input !== null && isset($this->paramDefs[$input]) ? $this->inputAsColumn($node[$key])
+                    : "a number, or the name of a column of the data store (its first row is shown)");
             }
         }
         if (isset($node["columns"]) && is_array($node["columns"])) {

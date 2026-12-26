@@ -1273,7 +1273,7 @@ PHP;
             . " * Yours to change: other sheets, columns, styles (\"excelStyle\") or charts.\n */\n?>\n"
             . "<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"title\" content=\"<?php echo htmlspecialchars($title); ?>\">\n</head>\n<body>\n";
         foreach (Excel::book($this->spec, $name) as $sheet) {
-            $out .= $sheet["blocks"] ? $this->sheetCode($sheet) : "";
+            $out .= $sheet["layout"] ? $this->sheetCode($sheet) : "";
         }
         return $out . "</body>\n</html>\n";
     }
@@ -1340,7 +1340,7 @@ PHP;
 
     protected function sheetCode($sheet)
     {
-        $blocks = $sheet["blocks"];
+        $blocks = $sheet["layout"];
         $cells = $this->fixedCells($blocks);
         if ($cells === null) {
             $this->methods["excelPlace"] = "    protected \$excelLast;\n    protected \$excelBottom;\n\n" . ExcelPlacer::source(array("excelSheet", "excelAt", "excelLetters"));

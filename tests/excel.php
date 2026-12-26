@@ -59,7 +59,7 @@ check("excel spec: valid", Validator::check($bookSpec) === array("errors" => arr
 $plan = Excel::plan($bookSpec);
 check("excel plan: a sheet per table, in the order of the page, print-only items left out", array_column($plan["sheets"], "name") === array("Regions", "Sales by month", "By region"), json_encode(array_column($plan["sheets"], "name")));
 check("excel plan: a chart is on the sheet of its data", array_map(function ($s) { return count($s["charts"]); }, $plan["sheets"]) === array(1, 1, 0));
-check("excel plan: a chart draws the sheet's own cells only when they are all its", Excel::book($bookSpec)[1]["blocks"][1]["own"] === "sheet1" && Excel::book($bookSpec)[2]["blocks"][1]["own"] === null);
+check("excel plan: a chart draws the sheet's own cells only when they are all its", Excel::book($bookSpec)[1]["layout"][1]["own"] === "sheet1" && Excel::book($bookSpec)[2]["layout"][1]["own"] === null);
 check("excel warnings: what is not drawn, and where its data is", array_column(Excel::warnings($bookSpec), "message") === array("google.Gauge is not drawn in Excel: its data is on the sheet \"Regions\"."), json_encode(Excel::warnings($bookSpec)));
 $names = Excel::plan(array("layout" => array_map(function ($store) { return array("widget" => "Table", "data" => $store); },
     array("top_products", "Top Products", "summary", "a/b:c?*[d]", str_repeat("long", 10), str_repeat("long", 10)))));
@@ -76,7 +76,7 @@ $sheetSpec["data"]["byRegion"] = array("rows" => array(array("r" => "N", "s" => 
 $sheetSpec["data"]["none"] = array("from" => "regions", "steps" => array(array("filter" => array(array("total", ">", 1000)))));
 $styled = array("bold" => true, "color" => "#FFFFFF", "background" => "#1F4E79");
 $sheetSpec["exports"]["excel-1"] = array("type" => "xlsx", "x-y" => 1, "sheets" => array(
-    array("name" => "All & more", "id" => "s1", "x-y" => 1, "blocks" => array(
+    array("name" => "All & more", "id" => "s1", "x-y" => 1, "layout" => array(
         array("text" => "Sales {who}", "bold" => true, "size" => 14, "color" => "#1F4E79", "id" => "b1", "x-y" => 1),
         array("inputs" => array("who", "view"), "place" => "right"),
         array("widget" => "Table", "data" => "sales_by_month", "limit" => 3, "sorting" => array("amount" => "desc"), "showFooter" => true, "header" => $styled, "columns" => array(
@@ -94,9 +94,9 @@ $sheetSpec["exports"]["excel-1"] = array("type" => "xlsx", "x-y" => 1, "sheets" 
         array("text" => "Beside", "place" => "right", "width" => 2),
         array("text" => "The end"),
     )),
-    array("name" => "Only b", "blocks" => array(array("widget" => "Table", "data" => "regions", "when" => array("view" => "b")))),
-    array("name" => "Nothing yet", "blocks" => array()),
-    array("name" => "Plain", "blocks" => array(array("widget" => "Table", "data" => "regions"), array("widget" => "ColumnChart", "data" => "regions", "place" => "right"))),
+    array("name" => "Only b", "layout" => array(array("widget" => "Table", "data" => "regions", "when" => array("view" => "b")))),
+    array("name" => "Nothing yet", "layout" => array()),
+    array("name" => "Plain", "layout" => array(array("widget" => "Table", "data" => "regions"), array("widget" => "ColumnChart", "data" => "regions", "place" => "right"))),
 ));
 $checked = Validator::check($sheetSpec);
 check("excel own sheets: valid", $checked === array("errors" => array(), "warnings" => array()), json_encode($checked));
@@ -110,14 +110,18 @@ $wrong = function ($path, $value) use ($sheetSpec) {
     $at = $value;
     return array_column(Validator::validate($spec), "path");
 };
-foreach (array("0/name" => "a/b", "3/name" => "ALL & MORE", "2/name" => "History", "0/blocks/2/data" => "nope", "0/blocks/2/widget" => "Gauge", "0/blocks/2/limit" => 0, "0/blocks/2/sorting" => array("amount" => "up"),
-    "0/blocks/2/header/color" => "red", "0/blocks/2/header/x" => 1, "0/blocks/2/columns/amount/formatValue" => "strtoupper", "0/blocks/2/columns/amount/footer" => "system", "0/blocks/2/columns/month/width" => "9px",
-    "0/blocks/3/columns" => array("month"), "0/blocks/3/place" => "A25", "0/blocks/3/legend" => "none", "0/blocks/1/inputs/0" => "nobody", "0/blocks/7/figures/1/data" => "nope", "0/blocks/7/figures/1/format/decimals" => 99,
-    "0/blocks/8/headerMap" => "strtoupper", "0/blocks/8/rowSort" => array("v" => "strcmp"), "0/blocks/8/data" => "regions", "0/blocks/2/when" => array("nobody" => 1), "0/blocks/0/size" => 500, "0/blocks/0/id" => "s1", "3/blocks" => "x") as $path => $value) {
+foreach (array("0/name" => "a/b", "3/name" => "ALL & MORE", "2/name" => "History", "0/layout/2/data" => "nope", "0/layout/2/widget" => "Gauge", "0/layout/2/limit" => 0, "0/layout/2/sorting" => array("amount" => "up"),
+    "0/layout/2/header/color" => "red", "0/layout/2/header/x" => 1, "0/layout/2/columns/amount/formatValue" => "strtoupper", "0/layout/2/columns/amount/footer" => "system", "0/layout/2/columns/month/width" => "9px",
+    "0/layout/3/columns" => array("month"), "0/layout/3/place" => "A25", "0/layout/3/legend" => "none", "0/layout/1/inputs/0" => "nobody", "0/layout/7/figures/1/data" => "nope", "0/layout/7/figures/1/format/decimals" => 99,
+    "0/layout/8/headerMap" => "strtoupper", "0/layout/8/rowSort" => array("v" => "strcmp"), "0/layout/8/data" => "regions", "0/layout/2/when" => array("nobody" => 1), "0/layout/0/size" => 500, "0/layout/0/id" => "s1", "3/layout" => "x") as $path => $value) {
     $found = $wrong($path, $value);
     $want = "exports.excel-1.sheets[" . preg_replace(array('#^(\d+)#', '#/(\d+)#', '#/#'), array('$1]', '[$1]', "."), $path);
-    check("excel own sheets, refused: $path", count($found) === 1 && ($found[0] === $want || $found[0] === "$want.id" || $path === "0/blocks/2/when" && $found[0] === "$want.nobody" || $path === "0/blocks/2/sorting"), json_encode(array($found, $want)));
+    check("excel own sheets, refused: $path", count($found) === 1 && ($found[0] === $want || $found[0] === "$want.id" || $path === "0/layout/2/when" && $found[0] === "$want.nobody" || $path === "0/layout/2/sorting"), json_encode(array($found, $want)));
 }
+$old = $sheetSpec;
+$old["exports"]["excel-1"]["sheets"][3] = array("name" => "Plain", "blocks" => $old["exports"]["excel-1"]["sheets"][3]["layout"]);
+$old = Validator::validate($old);
+check("excel own sheets: \"blocks\" (before 1.0) is told its name", count($old) === 1 && $old[0]["path"] === "exports.excel-1.sheets[3].blocks" && strpos($old[0]["message"], "\"layout\"") !== false, json_encode($old));
 check("excel own sheets: explained", strpos($text = Explainer::explain($sheetSpec), "Export excel-1 (Excel)") !== false && strpos($text, "by amount from high to low, to the right") === false && strpos($text, "the first 3 rows, by amount from high to low") !== false, $text);
 $missing = Excel::missing($sheetSpec, "excel-1");
 check("excel own sheets: data only the page shows, as sheets to add", array_column($missing, "name") === array() && array_column(Excel::missing(mutate($sheetSpec, "exports.excel-1.sheets", array($sheetSpec["exports"]["excel-1"]["sheets"][3])), "excel-1"), "name")
@@ -260,7 +264,7 @@ if (class_exists("koolreport\\excel\\ExportHandler") && class_exists("PhpOffice\
 
     // Two workbooks in one report, made one after the other
     $two = $sheetSpec;
-    $two["exports"]["plain"] = array("type" => "xlsx", "title" => "Page", "sheets" => array(array("name" => "Mine", "blocks" => array(array("widget" => "Table", "data" => "regions")))));
+    $two["exports"]["plain"] = array("type" => "xlsx", "title" => "Page", "sheets" => array(array("name" => "Mine", "layout" => array(array("widget" => "Table", "data" => "regions")))));
     $two["exports"]["page"] = array("type" => "xlsx");
     $report = $bookReport(array(), $two);
     $names = array();
@@ -268,7 +272,7 @@ if (class_exists("koolreport\\excel\\ExportHandler") && class_exists("PhpOffice\
         $names[] = array_values(array_diff(array_keys($readBook($report->exportFile($name)["content"])), array("chart_data")));
     }
     check("excel: several workbooks, each its own sheets", $names === array(array("Mine"), array("Summary", "Regions", "Sales by month", "By region"), array("All & more", "Plain"), array("Mine")), json_encode($names));
-    check("excel: the blocks' places name the export", $report->excelBlocks[0]["path"] === "exports.plain.sheets[0].blocks[0]");
+    check("excel: the blocks' places name the export", $report->excelBlocks[0]["path"] === "exports.plain.sheets[0].layout[0]");
 
     $files = Ejector::eject($bookSpec, "EjectedBook");
     $sheetFiles = Ejector::eject($sheetSpec, "EjectedSheets");

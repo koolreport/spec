@@ -83,3 +83,116 @@ check("columns: a table with one column is fine (also in a row)", Validator::che
 $stores = Catalog::stores($colSpec, $colOptions + array("__only" => array("orders", "byCountry")));
 $p = Columns::problems($chart, $stores);
 check("columns: with Catalog::stores, the chart problem lists the number columns", count($p) === 1 && strpos($p[0]["message"], "amount, vat") !== false, json_encode($p));
+
+// "@dim" where a column is named: an input gives a value, it does not choose a column
+$inputSpec = function ($data, $more = array(), $node = array("widget" => "Table", "data" => "s")) {
+    return $more + array(
+        "params" => array("dim" => array("type" => "string", "default" => "country"), "top" => array("type" => "integer", "default" => 5), "period" => array("type" => "dateRange", "default" => "last 12 months")),
+        "data" => array("s" => $data, "other" => array("source" => "shop", "query" => "SELECT 2")),
+        "layout" => array($node),
+    );
+};
+$sqlSteps = function () use ($inputSpec) {
+    return $inputSpec(array("source" => "shop", "query" => "SELECT 1", "steps" => func_get_args()));
+};
+$asColumn = "is the input \"dim\", and an input cannot be used as a column here";
+foreach (array(
+    "filter" => array(array(array("@dim", "=", "x")), "filter[0][0]"),
+    "group, by" => array(array("by" => "@dim", "sum" => "amount"), "group.by"),
+    "group, by in a list" => array(array("by" => array("year", "@dim"), "sum" => "amount"), "group.by[1]"),
+    "group, summed" => array(array("by" => "year", "sum" => array("@dim")), "group.sum[0]"),
+    "sort" => array(array("@dim" => "asc"), "sort.@dim"),
+    "calculate, the new name" => array(array("@dim" => "amount * 2"), "calculate.@dim"),
+    "calculate, in the expression" => array(array("x" => "[@dim] * 2"), "calculate.x"),
+    "meta" => array(array("@dim" => array("label" => "D")), "meta.@dim"),
+    "rename" => array(array("@dim" => "d"), "rename.@dim"),
+    "rename, the new name" => array(array("country" => "@dim"), "rename.country"),
+    "only" => array(array("amount", "@dim"), "only[1]"),
+    "remove" => array(array("@dim"), "remove[0]"),
+    "trim" => array(array("@dim"), "trim[0]"),
+    "timeBucket" => array(array("@dim" => "month"), "timeBucket.@dim"),
+    "numberRange" => array(array("@dim" => array("low" => array(0, 10))), "numberRange.@dim"),
+    "numberBucket" => array(array("@dim" => array("step" => 10)), "numberBucket.@dim"),
+    "valueMap" => array(array("@dim" => array("a" => "b")), "valueMap.@dim"),
+    "dateFormat" => array(array("@dim" => "d/m/Y"), "dateFormat.@dim"),
+    "accumulate" => array(array("total" => "@dim"), "accumulate.total"),
+    "accumulate, the new name" => array(array("@dim" => "amount"), "accumulate.@dim"),
+    "difference" => array(array("change" => "@dim"), "difference.change"),
+    "copy" => array(array("c" => "@dim"), "copy.c"),
+    "copy, the new name" => array(array("@dim" => "country"), "copy.@dim"),
+    "rowNumber" => array(array("@dim" => 1), "rowNumber.@dim"),
+    "aggregate" => array(array("total" => array("sum", "@dim")), "aggregate.total"),
+    "textCase" => array(array("upper" => "@dim"), "textCase.upper"),
+    "textCase, a list" => array(array("upper" => array("a", "@dim")), "textCase.upper[1]"),
+    "jsonSpread" => array(array("@dim"), "jsonSpread[0]"),
+    "jsonSpread, keys to keep" => array(array("@dim" => array("a")), "jsonSpread.@dim"),
+    "appendRows" => array(array("@dim" => "Total"), "appendRows.@dim"),
+    "appendRows, a list" => array(array(array("@dim" => "Total")), "appendRows[0].@dim"),
+    "cube, row" => array(array("row" => "@dim", "sum" => "amount"), "cube.row"),
+    "cube, column" => array(array("row" => "a", "column" => "@dim", "sum" => "amount"), "cube.column"),
+    "cube, summed" => array(array("row" => "a", "sum" => "@dim"), "cube.sum"),
+    "pivot, rows" => array(array("rows" => array("@dim"), "aggregates" => array("sum" => "amount")), "pivot.rows[0]"),
+    "pivot, columns" => array(array("columns" => "@dim", "aggregates" => array("sum" => "amount")), "pivot.columns"),
+    "pivot, summed" => array(array("rows" => "a", "aggregates" => array("sum" => array("@dim"))), "pivot.aggregates.sum[0]"),
+) as $what => $case) {
+    list($settings, $at) = $case;
+    $kind = preg_replace('/,.*$/', "", $what);
+    $found = array_values(array_filter(errorsFor($sqlSteps(array($kind => $settings)), $colOptions), function ($e) { return strpos($e, "@") !== false; }));
+    check("an input is not a column: $what", count($found) === 1 && strpos($found[0], "data.s.steps[0].$at: ") === 0 && strpos($found[0], $asColumn) !== false, json_encode($found));
+}
+$steps = array();
+foreach (array_keys(\koolreport\spec\Vocabulary::STEPS) as $kind) {
+    if (!in_array($kind, array("limit", "shuffle", "typeAssure", "transpose", "columnsSort"), true)) {   // these name no column
+        $probe = in_array($kind, array("only", "remove", "trim", "jsonSpread"), true) ? array("@dim") : (in_array($kind, array("group", "cube"), true) ? array("sum" => "@dim")
+            : ($kind === "pivot" ? array("rows" => "@dim") : ($kind === "filter" ? array(array("@dim", "=", 1)) : ($kind === "textCase" ? array("upper" => "@dim") : array("@dim" => "x")))));
+        if (!in_array("@dim", array_column(Columns::names(array($kind => $probe)), 1), true)) $steps[] = $kind;
+    }
+}
+check("an input is not a column: every step that names columns is looked at", $steps === array(), implode(", ", $steps));
+check("an input is not a column: what to do instead", hasError(errorsFor($sqlSteps(array("filter" => array(array("@dim", "=", "x")))), $colOptions), "data.s", "[\"column\", \"=\", \"@dim\"]")
+    && hasError(errorsFor($sqlSteps(array("calculate" => array("x" => "[@dim]"))), $colOptions), "data.s", "param('dim')"));
+check("an input is not a column: a part of one too", count(errorsFor($sqlSteps(array("sort" => array("@period.start" => "asc"))), $colOptions)) === 1);
+check("an input is not a column: join", array_column(Validator::validate($inputSpec(array("join" => array("left" => "other", "right" => "other", "on" => array("a" => "@dim", "@dim" => "b")))), $colOptions), "path") === array("data.s.join.on.a", "data.s.join.on.@dim"));
+check("an input is not a column: the choices of an input", array_column(Validator::validate($inputSpec(array("source" => "shop", "query" => "SELECT 1"), array("params" => array("dim" => array("type" => "string", "options" => array("data" => "other", "value" => "@dim", "label" => "@dim"))))), $colOptions), "path")
+    === array("params.dim.options.value", "params.dim.options.label"));
+foreach (array(
+    "columns" => array(array("columns" => array("a", "@dim")), "columns[1]"),
+    "columns with settings" => array(array("columns" => array("@dim" => array("label" => "D"))), "columns.@dim"),
+    "a column's format" => array(array("columns" => array("a" => array("format" => "value & [@dim]"))), "columns.a.format"),
+    "sorting" => array(array("sorting" => array("@dim" => "asc")), "sorting.@dim"),
+    "grouping" => array(array("grouping" => array("@dim")), "grouping[0]"),
+    "removeDuplicate" => array(array("removeDuplicate" => array("@dim")), "removeDuplicate[0]"),
+    "drill" => array(array("drill" => array("set" => array("dim" => "@dim"))), "drill.set.dim"),
+    "a Card's value" => array(array("widget" => "Card", "value" => "@dim"), "value"),
+    "a Card's baseValue" => array(array("widget" => "Card", "value" => "a", "baseValue" => "@dim"), "baseValue"),
+) as $what => $case) {
+    foreach (array("layout[0]" => array(), "exports.p.layout[0]" => array("exports" => array("p" => array("type" => "pdf", "layout" => array($case[0] + array("widget" => "Table", "data" => "s")))))) as $at => $more) {
+        if ($what === "drill" && $more) continue;   // refused on paper as a whole
+        $found = errorsFor($inputSpec(array("source" => "shop", "query" => "SELECT 1"), $more, ($more ? array() : $case[0]) + array("widget" => "Table", "data" => "s")), $colOptions);
+        check("an input is not a column: $what, in $at", count($found) === 1 && strpos($found[0], "$at.$case[1]: ") === 0 && strpos($found[0], $asColumn) !== false, json_encode($found));
+    }
+}
+$found = Validator::validate($inputSpec(array("source" => "shop", "query" => "SELECT 1"), array("exports" => array(
+    "c" => array("type" => "csv", "data" => "s", "columns" => array("a", "@dim")), "j" => array("type" => "json", "data" => "s", "columns" => array("@dim")),
+    "x" => array("type" => "xlsx", "sheets" => array(array("name" => "S", "layout" => array(array("widget" => "Table", "data" => "s", "columns" => array("@dim" => array()), "sorting" => array("@dim" => "asc")),
+        array("widget" => "BarChart", "data" => "s", "columns" => array("a", "@dim")), array("figures" => array(array("data" => "s", "value" => "@dim", "baseValue" => "@dim")))))))))), $colOptions);
+$paths = array_column($found, "path");
+sort($paths);
+check("an input is not a column: CSV, JSON and Excel exports", $paths === array("exports.c.columns[1]", "exports.j.columns[0]", "exports.x.sheets[0].layout[0].columns.@dim", "exports.x.sheets[0].layout[0].sorting.@dim",
+    "exports.x.sheets[0].layout[1].columns[1]", "exports.x.sheets[0].layout[2].figures[0].baseValue", "exports.x.sheets[0].layout[2].figures[0].value"), json_encode($found));
+$fine = $sqlSteps(array("filter" => array(array("country", "=", "@dim"), array("day", "between", "@period"), array("day", ">=", "@period.start"))), array("limit" => "@top"), array("valueMap" => array("country" => array("@dim" => "@top"))),
+    array("calculate" => array("x" => "param('dim') & country")), array("appendRows" => array("country" => "@dim")));
+$fine["data"]["s"]["params"] = array(":dim" => "@dim", ":from" => "@period.start");
+$fine["layout"][] = array("heading" => "By {dim}");
+$fine["layout"][] = array("text" => "@dim");
+$fine["layout"][] = array("widget" => "Table", "data" => "s", "when" => array("dim" => "country"), "cssClass" => array("table" => "@dim"));
+check("an input is not a column: inputs as values stay as they were", Validator::check($fine, $colOptions) === array("errors" => array(), "warnings" => array()), json_encode(Validator::check($fine, $colOptions)));
+$real = $inputSpec(array("rows" => array(array("@dim" => "a", "@id" => 1, "n" => 2)), "steps" => array(array("group" => array("by" => array("@dim", "@id"), "sum" => "n")), array("sort" => array("@dim" => "asc")))), array(),
+    array("widget" => "Table", "data" => "s", "columns" => array("@dim", "@id", "n")));
+check("a column really called @dim: known from the data, so it is that column", Validator::check($real, $colOptions) === array("errors" => array(), "warnings" => array()), json_encode(Validator::check($real, $colOptions)));
+$real["data"]["s"]["steps"][] = array("remove" => array("@dim"));
+check("a column really called @dim: not after it is gone", array_column(Validator::validate($real, $colOptions), "path") === array("layout[0].columns[0]"));
+$other = Validator::check($sqlSteps(array("group" => array("by" => "@attributes", "sum" => "n"))), $colOptions);
+check("@name that is no input: taken as a column's name, with a warning when the columns are not known", $other["errors"] === array() && array_column($other["warnings"], "path") === array("data.s.steps[0].group.by"), json_encode($other));
+check("an input is not a column: found next to other mistakes", count(array_filter(Validator::validate(array("data" => array("s" => array("join" => array("left" => array(), "right" => 5, "on" => "x"), "steps" => array(array("remove" => array(array(1))), array("sort" => array("@dim" => "asc")))))) + $inputSpec(array()), $colOptions),
+    function ($e) { return $e["path"] === "data.s.steps[1].sort.@dim"; })) === 1);

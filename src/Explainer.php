@@ -137,8 +137,8 @@ class Explainer
             }
             $sheets = array();
             foreach ($export["sheets"] as $sheet) {
-                $sheets[] = array("text" => "The sheet **" . $sheet["name"] . "**:" . ($sheet["blocks"] ? "" : " nothing yet, so it is left out") . static::idText($sheet));
-                foreach ($sheet["blocks"] as $block) {
+                $sheets[] = array("text" => "The sheet **" . $sheet["name"] . "**:" . ($sheet["layout"] ? "" : " nothing yet, so it is left out") . static::idText($sheet));
+                foreach ($sheet["layout"] as $block) {
                     $sheets[] = array("text" => $this->describeBlock($block) . (isset($block["when"]) ? $this->describeWhen($block["when"]) : "") . static::idText($block),
                         "note" => isset($block["note"]) ? $block["note"] : null, "indent" => true);
                 }

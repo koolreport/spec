@@ -136,7 +136,7 @@ class Excel
     {
         $out = array();
         if (isset(Exports::get($spec, $name)["sheets"])) {   // made by hand: it shows what it says
-            return static::shows($spec, $name) ? static::noCharts($spec, $name) : array(array("path" => "exports.$name", "message" => "The Excel file would be empty: no sheet has a block."));
+            return static::shows($spec, $name) ? static::noCharts($spec, $name) : array(array("path" => "exports.$name", "message" => "The Excel file would be empty: no sheet has anything on it."));
         }
         $plan = static::plan($spec);
         $out = static::noCharts($spec, $name);
@@ -168,7 +168,7 @@ class Excel
             return array();
         }
         foreach (isset($export["sheets"]) ? $export["sheets"] : static::draft($spec)["sheets"] as $sheet) {
-            foreach ($sheet["blocks"] as $block) {
+            foreach ($sheet["layout"] as $block) {
                 if (isset($block["widget"]) && Vocabulary::EXCEL_WIDGETS[$block["widget"]] === "chart") {
                     return array(array("path" => "exports.$name", "message" => "A file of the type " . $export["type"] . " has no charts: only xlsx has."));
                 }
@@ -186,7 +186,7 @@ class Excel
     protected static function shows($spec, $name)
     {
         return (bool)array_filter(static::book($spec, $name), function ($sheet) {
-            return (bool)$sheet["blocks"];
+            return (bool)$sheet["layout"];
         });
     }
 
@@ -196,7 +196,7 @@ class Excel
      *
      * @param array $spec The spec
      *
-     * @return array array("sheets" => list of array("name", "blocks"))
+     * @return array array("sheets" => list of array("name", "layout"))
      *
      * @internal Not part of the stable API: it may change in a 1.x release
      */
@@ -222,10 +222,10 @@ class Excel
                     + array_intersect_key($node, array_flip(array("data", "value", "baseValue", "when"))) + ($format ? array("format" => $format) : array());
             }
             $blocks[] = array("figures" => $figures);
-            $sheets[] = array("name" => "Summary", "blocks" => $blocks);
+            $sheets[] = array("name" => "Summary", "layout" => $blocks);
         }
         foreach ($plan["sheets"] as $sheet) {
-            $sheets[] = array("name" => $sheet["name"], "blocks" => static::draftBlocks($sheet));
+            $sheets[] = array("name" => $sheet["name"], "layout" => static::draftBlocks($sheet));
         }
         return array("sheets" => $sheets);
     }
@@ -294,7 +294,7 @@ class Excel
      * @param array       $spec The spec
      * @param string|null $name The export; null: one that follows the page
      *
-     * @return array list of array("name", "blocks" => list of array("kind" (text, inputs, figures, table, pivot, chart), "path",
+     * @return array list of array("name", "layout" => list of array("kind" (text, inputs, figures, table, pivot, chart), "path",
      *               "node" => the block in the spec) and what its kind needs: "name", "store", "columns", "settings", "footers",
      *               "type", "horizontal", "own" => the name of the table whose cells a chart draws, or null)
      *
@@ -309,13 +309,13 @@ class Excel
         foreach ($excel["sheets"] as $i => $sheet) {
             $tables = array();
             $blocks = array();
-            $many = count(array_filter($sheet["blocks"], function ($b) { return isset($b["widget"]) && Vocabulary::EXCEL_WIDGETS[$b["widget"]] === "table"; })) > 1;
-            foreach ($sheet["blocks"] as $j => $node) {
+            $many = count(array_filter($sheet["layout"], function ($b) { return isset($b["widget"]) && Vocabulary::EXCEL_WIDGETS[$b["widget"]] === "table"; })) > 1;
+            foreach ($sheet["layout"] as $j => $node) {
                 if (isset($node["widget"]) && Vocabulary::EXCEL_WIDGETS[$node["widget"]] === "chart" && static::chartless($export)) {
                     continue;
                 }
                 $kind = isset($node["widget"]) ? Vocabulary::EXCEL_WIDGETS[$node["widget"]] : (isset($node["figures"]) ? "figures" : (isset($node["inputs"]) ? "inputs" : "text"));
-                $block = array("kind" => $kind, "path" => "{$at}sheets[$i].blocks[$j]", "node" => $node, "place" => isset($node["place"]) ? $node["place"] : null);
+                $block = array("kind" => $kind, "path" => "{$at}sheets[$i].layout[$j]", "node" => $node, "place" => isset($node["place"]) ? $node["place"] : null);
                 if (isset($node["widget"])) {
                     $block["store"] = $node["data"];
                 }
@@ -343,7 +343,7 @@ class Excel
                 }
                 $blocks[] = $block;
             }
-            $book[] = array("name" => $sheet["name"], "blocks" => $blocks);
+            $book[] = array("name" => $sheet["name"], "layout" => $blocks);
         }
         return $book;
     }
@@ -354,7 +354,7 @@ class Excel
      * @param array  $spec The spec
      * @param string $name The export
      *
-     * @return array list of array("name", "blocks")
+     * @return array list of array("name", "layout")
      *
      * @internal Not part of the stable API: it may change in a 1.x release
      */
@@ -365,7 +365,7 @@ class Excel
         $export = Exports::get($spec, $name);
         foreach (isset($export["sheets"]) ? $export["sheets"] : array() as $sheet) {
             $names[] = mb_strtolower($sheet["name"], "UTF-8");
-            foreach ($sheet["blocks"] as $block) {
+            foreach ($sheet["layout"] as $block) {
                 foreach (isset($block["figures"]) ? $block["figures"] : array($block) as $item) {
                     $used[] = isset($item["data"]) ? $item["data"] : null;
                 }
@@ -374,7 +374,7 @@ class Excel
         $missing = array();
         foreach (static::draft($spec)["sheets"] as $sheet) {
             $stores = array();
-            foreach ($sheet["blocks"] as $block) {
+            foreach ($sheet["layout"] as $block) {
                 foreach (isset($block["figures"]) ? $block["figures"] : array($block) as $item) {
                     $stores[] = isset($item["data"]) ? $item["data"] : null;
                 }

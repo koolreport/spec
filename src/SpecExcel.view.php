@@ -21,14 +21,14 @@ $text = function ($at, $text, $style = null) {
 <body>
 <?php
 foreach (Excel::book($this->getSpec(), $this->excelName) as $sheet) {
-    $blocks = array_values(array_filter($sheet["blocks"], function ($block) {
+    $blocks = array_values(array_filter($sheet["layout"], function ($block) {
         return $this->visible($block["node"]) && ($block["kind"] !== "figures" || array_filter($block["node"]["figures"], array($this, "visible")));
     }));
     if (!$blocks) {
         continue;
     }
     echo "<div sheet-name=\"" . htmlspecialchars($sheet["name"]) . "\">\n";
-    $sized = Excel::sizesColumns($sheet["blocks"]);
+    $sized = Excel::sizesColumns($sheet["layout"]);
     $widths = array_fill(0, 50, array());
     $this->excelSheet();
     foreach ($blocks as $block) {

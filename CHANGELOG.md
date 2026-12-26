@@ -36,6 +36,8 @@
 33. Exports of the types `ods` (OpenDocument) and `xls` (Excel 97-2003): the same workbook without its charts, with the number and date formats (which PhpSpreadsheet leaves out of an `.ods`)
 34. Exports of the types `csv` and `json`: the rows of one data store, built in. `columns` picks and orders them; a CSV also takes labels, a `delimiter` and `"header": false`
 35. `koolreport-spec convert` also takes the views a report exports and its export script: each PDF, picture and Excel view becomes an export of its own (`pdf-1`, `pdf-2`, `excel-1`, ...) with its script's paper, and `exportToODS()`, `exportToCSV()` and `exportToJSON()` become exports too
+36. An input written where a column is named (`"group": {"by": "@dim"}`, a sort, a join, a widget's `columns`, ...) is an error that says so; before, the report ran on a column that is not there. A column the data is known to have under that very name still works; any other `"@name"` is taken as a column's name, with a warning where the columns are not known
+37. A `PivotTable` whose `measures` name one its `pivot` step does not make, or whose `rowDimension` or `columnDimension` is not `row` or `column`, is an error that lists the measures there are; before, the page showed "-" in every cell, or the total alone
 
 ## Version 0.1.0
 1. First release: describe a report in JSON (data, pipeline, widgets, layout), validated before it runs; expressions without `eval()`; strict mode for specs from untrusted authors

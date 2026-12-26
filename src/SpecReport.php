@@ -694,10 +694,10 @@ class SpecReport extends \koolreport\KoolReport
         }
         if ($store === null) {
             $shown = array_filter(Excel::book($this->spec, $name), function ($sheet) {
-                return (bool)array_filter(array_column($sheet["blocks"], "node"), array($this, "visible"));
+                return (bool)array_filter(array_column($sheet["layout"], "node"), array($this, "visible"));
             });
             if (!$shown) {
-                throw new SpecException("Export to Excel: " . (isset(Exports::get($this->spec, $name)["sheets"]) ? "no sheet of \"$name\" has a block to show" : "no table, chart or card shows data"));
+                throw new SpecException("Export to Excel: " . (isset(Exports::get($this->spec, $name)["sheets"]) ? "no sheet of \"$name\" has anything to show" : "no table, chart or card shows data"));
             }
             $this->excelBlocks = array();
             $this->excelName = $name;
