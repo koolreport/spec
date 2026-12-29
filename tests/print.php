@@ -103,6 +103,22 @@ check("paper: no form, links, about or screen-only item", strpos($paper, "<form"
 check("paper: the title's input is text", strpos($paper, "<h1>Sales &lt;b&gt;x&lt;/b&gt;</h1>") !== false && strpos($paper, "<b>x") === false);
 check("paper: a cell left out gives its width to the others", strpos($paper, "width:66.67%") !== false && strpos($paper, "width:33.33%") !== false, $paper);
 check("paper: size, margin and page break", strpos($paper, "size: 297mm 210mm; margin: 15mm;") !== false && strpos($paper, "class=\"print-item print-page\"") !== false);
+check("paper: where the page has its form, what was chosen, as text", strpos($paper, "<p>Who: &lt;b&gt;x&lt;/b&gt;</p>") !== false
+    && strpos($paper, "<p>Who: ") < strpos($paper, "PAPER-TEXT"), $paper);
+$chosen = function ($layout, $more = array(), $query = array(), $name = "pdf-1") use ($paperReport) {
+    $params = array("year" => array("type" => "string", "label" => "Year", "allowAll" => true, "default" => "2026"),
+        "period" => array("type" => "dateRange", "label" => "Period", "default" => array("2026-01-01", "2026-03-31")),
+        "of" => array("type" => "list", "label" => "Lines", "options" => array(array("value" => "a", "label" => "Planes"), array("value" => "b", "label" => "Ships")), "default" => array("a", "b")),
+        "hidden" => array("type" => "string", "default" => "HIDDEN"));
+    $html = $paperReport($more + array("params" => $params, "data" => array("items" => array("rows" => array(array("v" => 1)))), "layout" => $layout, "exports" => array("pdf-1" => array("type" => "pdf"), "own" => array("type" => "pdf", "layout" => array(array("text" => "OWN"))))), $query)->printHtml($name);
+    preg_match_all('/<p>(.*?)<\/p>/', $html, $m);
+    return $m[1];
+};
+check("paper: the form the page puts at its top by itself: every labelled input, by the labels of its choices", $chosen(array(array("text" => "A"))) === array("Year: 2026 \u{00B7} Period: 2026-01-01 – 2026-03-31 \u{00B7} Lines: Planes, Ships", "A"), $chosen(array(array("text" => "A"))));
+check("paper: all of them is said too", $chosen(array(array("form" => array("year"))), array(), array("year" => "all")) === array("Year: All"));
+check("paper: a form beside other items, and one that is hidden", $chosen(array(array("row" => array(array("text" => "A"), array("form" => array("year")))))) === array("A", "Year: 2026")
+    && $chosen(array(array("form" => array()), array("text" => "A"))) === array("A"));
+check("paper: a layout of its own says what it wants", $chosen(array(array("form" => array("year"))), array(), array(), "own") === array("OWN"));
 $plain = $paperReport($paperSpec)->printHtml("pdf-1", "mpdf");
 check("paper: mPDF's page has no chart, and the card takes the row", strpos($plain, "GoogleChart") === false && stripos($plain, "googlechart") === false && strpos($plain, "print-card\" style=\"width:100%") !== false);
 $after = $paperReport($paperSpec);
@@ -181,6 +197,7 @@ foreach ($engines as $engine) {
 }
 check("eject: the screen view has no print-only item, the print view no screen-only one", strpos($files["Paper.view.php"], "PAPER-TEXT") === false && strpos($files["Paper.view.php"], "SCREEN-CELL") !== false
     && strpos($files["PaperPdf1.view.php"], "PAPER-TEXT") !== false && strpos($files["PaperPdf1.view.php"], "SCREEN-") === false && strpos($files["PaperPdf1.view.php"], "paging") === false);
+check("eject: the print view says what was chosen", preg_match('/<p><\?php echo htmlspecialchars\("?.?Who: /', $files["PaperPdf1.view.php"]) === 1 && strpos($files["PaperPdf1.view.php"], "::create") !== false, $files["PaperPdf1.view.php"]);
 $unlinked = Ejector::eject(mutate($paperSpec, "layout.0", array("text" => "x")), "Paper", array());
 check("eject: an export the page does not offer is made by its method, not by the page", isset($unlinked["PaperPdf1.view.php"]) && strpos($unlinked["Paper.php"], "makePdf1(") !== false && strpos($unlinked["index.php"], "makePdf1") === false);
 $back = Ejector::import($files);
@@ -197,8 +214,8 @@ check("eject: a PHP section shown on both pages is one method", substr_count($tw
 // A PDF of its own: what it shows is "pdf", the page is as before; and the page's draft prints what the page does
 $body = function ($html) { return preg_replace(array('/ data-spec-id="[^"]*"/', '/\b[a-z_]*[0-9a-f]{13,}\b/i'), "", substr($html, strpos($html, "<body>"))); };
 $paperDraft = PrintMode::draft($paperSpec);
-check("pdf draft: what prints, without what only the screen has", array_map(function ($n) { return key($n); }, $paperDraft["layout"]) === array("text", "row", "widget")
-    && count($paperDraft["layout"][1]["row"]) === 2 && array_column($paperDraft["layout"][1]["row"], "span") === array(8, 4) && strpos(json_encode($paperDraft), "only") === false, json_encode($paperDraft));
+check("pdf draft: what prints, without what only the screen has", array_map(function ($n) { return key($n); }, $paperDraft["layout"]) === array("text", "text", "row", "widget")
+    && count($paperDraft["layout"][2]["row"]) === 2 && array_column($paperDraft["layout"][2]["row"], "span") === array(8, 4) && strpos(json_encode($paperDraft), "only") === false, json_encode($paperDraft));
 $same = mutate($paperSpec, "layout.5.row.2", array("text" => "THIRD", "span" => 3));
 $sameOwn = $same;
 $sameOwn["exports"]["pdf-1"] += PrintMode::draft($same);

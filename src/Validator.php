@@ -16,6 +16,10 @@ namespace koolreport\spec;
 
 class Validator
 {
+    /** What KoolReport writes into a page as JavaScript instead of text. The bare word "function" is a value */
+    const SCRIPT = '/^\s*(?!function\s*$)(function\b|js:|javascript:|\(?[\w\s,]*\)?\s*=>)/i';
+
+
     protected $errors = array();
     protected $warnings = array();
     /**
@@ -1251,6 +1255,9 @@ class Validator
         if ($this->strict() && isset($def["source"])) {
             $this->error("$path.source", "strict mode allows registered datasets, rows, joins and \"from\" only, not data sources directly");
         }
+        if ($this->strict()) {
+            $this->checkStrictNames($path, $def);
+        }
         if (isset($def["from"])) {
             if (!is_string($def["from"]) || !isset($data[$def["from"]])) {
                 $this->error("$path.from", "must name another data store in \"data\"" . (is_string($def["from"]) && $data ? "; there are: " . implode(", ", array_keys($data)) : ""));
@@ -1988,7 +1995,9 @@ class Validator
                 $this->error("$path.clientEvents", "not allowed in strict mode");
             }
             $this->checkNoScript($path, $node);
-            $this->checkNoMarkup($path, array_diff_key($node, array_flip(Vocabulary::WIDGET_NODE_KEYS)));
+            $settings = array_diff_key($node, array_flip(Vocabulary::WIDGET_NODE_KEYS));
+            $this->checkNoMarkup($path, $settings);
+            $this->checkNoAddress($path, $settings);
             if ($class !== null) {
                 $this->checkStrictSettings($path, $node, $class);
             }
@@ -2203,18 +2212,82 @@ class Validator
         }
     }
 
+    // Strict mode: a chart library loads the pictures its options name. In a PDF the server would do it, from inside its own
+    // network, so an address is refused: as the whole text anywhere, and in a setting for a picture or a link any path too.
+    // Drawings ("path://M10...") and pictures written out in the spec ("data:image/png...") load nothing, and a picture beside
+    // the page ("images/a.png") is the application's own.
+    protected function checkNoAddress($path, $value, $key = "")
+    {
+        if (is_array($value)) {
+            foreach ($value as $k => $v) {
+                $this->checkNoAddress("$path.$k", $v, is_string($k) ? $k : $key);   // a list of pictures is under its key
+            }
+            return;
+        }
+        if (!is_string($value)) {
+            return;
+        }
+        $text = preg_replace('/[\x00-\x20]+/', "", $value);   // browsers skip them too
+        if (preg_match('~^(path://|data:image/(png|jpe?g|gif|webp);base64,[\w+/=]*$|(?!.*\.\.)[\w-][\w./-]*\.(png|jpe?g|gif|webp|svg)$)~i', $text)) {
+            return;
+        }
+        if (preg_match('~^([a-z][a-z0-9+.-]+:[\\\\/]|(https?|file|ftp|blob|data):|[\\\\/]{2}|image://)|url\(~i', $text)
+            || preg_match('/^(src|path|url|href|link|icon|symbol|pointStyle|.*image|images|img)$/i', $key) && preg_match('~[\\\\/]~', $text)) {
+            $this->error($path, "addresses are not allowed in strict mode: a widget may not load anything from elsewhere");
+        }
+    }
+
+    /** Whether it could run in a page: a tag, or JavaScript */
+    protected static function runs($name)
+    {
+        return is_string($name) && (preg_match('/<[a-z!\/?]|[\'"].*\bon\w+\s*=/is', $name) || preg_match(self::SCRIPT, $name));
+    }
+
+    // Strict mode: the names and labels the rows and steps of a store give its columns. The run makes those it
+    // finds harmless (Names); what is written in the spec is said here, and so never gets into ejected code
+    protected function checkStrictNames($path, $def)
+    {
+        $say = function ($where, $name) {
+            if (static::runs($name)) {
+                $this->error($where, "HTML and JavaScript are not allowed in strict mode in the name or label of a column");
+            }
+        };
+        $keys = function ($where, $value, $values) use (&$keys, $say) {
+            foreach (is_array($value) ? $value : array($value) as $k => $v) {
+                $say($where, is_string($k) ? $k : null);
+                if (is_array($v)) {
+                    $keys($where, $v, $values);
+                } elseif ($values || $k === "label") {
+                    $say($where, $v);
+                }
+            }
+        };
+        foreach (isset($def["rows"]) && is_array($def["rows"]) ? $def["rows"] : array() as $i => $row) {
+            foreach (is_array($row) ? $row : array() as $k => $v) {
+                $say("$path.rows[$i]", is_string($k) ? $k : null);
+            }
+        }
+        foreach (isset($def["steps"]) && is_array($def["steps"]) ? $def["steps"] : array() as $i => $step) {
+            foreach (is_array($step) ? $step : array() as $name => $p) {
+                if ($name !== "note" && $name !== "id" && strpos((string) $name, "x-") !== 0) {
+                    $keys("$path.steps[$i].$name", $p, in_array($name, array("rename", "trim", "textCase"), true));
+                }
+            }
+        }
+    }
+
     // Strict mode: KoolReport turns strings that look like JavaScript functions into code in the
     // page, so a spec from an untrusted author must not contain any.
     protected function checkNoScript($path, $value)
     {
         if (is_array($value)) {
             foreach ($value as $k => $v) {
+                if (is_string($k) && preg_match(self::SCRIPT, $k)) {   // a column's name, which a chart shows
+                    $this->error("$path.$k", "JavaScript is not allowed in strict mode");
+                }
                 $this->checkNoScript("$path.$k", $v);
             }
-        } elseif (is_string($value) && preg_match('/^\s*(function\b|js:|javascript:|\(?[\w\s,]*\)?\s*=>)/i', $value)
-            // The bare word is a value, not code: Google's curveType "function" (smooth lines). KoolReport writes
-            // it as a string, here and in the browser
-            && strtolower(trim($value)) !== "function") {
+        } elseif (is_string($value) && preg_match(self::SCRIPT, $value)) {
             $this->error($path, "JavaScript is not allowed in strict mode");
         }
     }

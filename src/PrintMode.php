@@ -63,8 +63,47 @@ class PrintMode
     public static function layout($spec, $name = null)
     {
         $export = Exports::get($spec, $name);
-        $layout = isset($export["layout"]) ? $export["layout"] : (isset($spec["layout"]) ? $spec["layout"] : null);
-        return is_array($layout) ? $layout : array();
+        if (isset($export["layout"])) {
+            return is_array($export["layout"]) ? $export["layout"] : array();
+        }
+        return static::page($spec);
+    }
+
+    /**
+     * The page's layout for paper: where the page has its form, paper says what was chosen ("Year: 2026"), or a figure
+     * would be printed without the year it is of. The other nodes keep their keys.
+     */
+    protected static function page($spec)
+    {
+        $layout = isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array();
+        $params = isset($spec["params"]) && is_array($spec["params"]) ? $spec["params"] : array();
+        $chosen = function ($names) use ($params) {
+            $texts = array();
+            foreach (array_filter((array)$names, "is_scalar") as $name) {
+                if (isset($params[$name])) {
+                    $texts[] = (isset($params[$name]["label"]) && is_string($params[$name]["label"]) ? $params[$name]["label"] : $name) . ": {" . $name . "}";
+                }
+            }
+            return implode(" \u{00B7} ", $texts);
+        };
+        $placed = false;
+        $put = function ($node) use ($chosen, &$placed) {
+            if (!is_array($node) || !array_key_exists("form", $node)) {
+                return $node;
+            }
+            $placed = true;
+            $text = $chosen($node["form"]);
+            return $text === "" ? $node : array_diff_key($node, array("form" => 1, "submit" => 1)) + array("text" => $text);
+        };
+        foreach ($layout as $i => $node) {
+            $layout[$i] = $put($node);
+            if (is_array($node) && isset($node["row"]) && is_array($node["row"])) {
+                $layout[$i]["row"] = array_map($put, $node["row"]);
+            }
+        }
+        // no form in the layout: the page shows one at its top, with every labelled input
+        $text = $placed ? "" : $chosen(array_keys(array_filter($params, function ($def) { return isset($def["label"]); })));
+        return $text === "" ? $layout : array("chosen" => array("text" => $text)) + $layout;
     }
 
     /**
@@ -81,7 +120,7 @@ class PrintMode
         $copy = function ($node) {
             return array_diff_key($node, array("id" => 1, "only" => 1, "drill" => 1));
         };
-        foreach (isset($spec["layout"]) && is_array($spec["layout"]) ? $spec["layout"] : array() as $node) {
+        foreach (static::page($spec) as $node) {
             if (!static::onPaper($node, "chrome")) {
                 continue;
             }
@@ -143,7 +182,7 @@ class PrintMode
     }
 
     /**
-     * Whether a node belongs on paper: not a form or links, not for the screen only, and drawn by the engine
+     * Whether a node belongs on paper: not a form (page() puts what was chosen there) or links, not for the screen only, and drawn by the engine
      *
      * @param array  $node   A layout node (or row)
      * @param string $engine An engine of Pdf::ENGINES

@@ -169,6 +169,20 @@ class Pdf
         return array("path" => $this->dir . "/assets", "url" => ($this->dir[0] === "/" ? "" : "/") . $this->dir . "/assets");
     }
 
+    /**
+     * In strict mode the page may load no picture and open no connection but its own files (and Google's, for its charts): a
+     * second lock behind the validator, because this browser runs inside the server's network
+     */
+    protected function closed($html)
+    {
+        if (!$this->report->isStrict()) {
+            return $html;
+        }
+        $google = "https://*.gstatic.com https://*.googleapis.com https://*.google.com";
+        $own = "file: data: blob: $google";
+        return preg_replace('/<head>/', "<head>\n<meta http-equiv=\"Content-Security-Policy\" content=\"img-src $own; font-src $own; media-src 'none'; object-src 'none'; frame-src 'none'; connect-src $own; form-action 'none'\">", $html, 1);
+    }
+
     protected function fileUrl($name)
     {
         return "file://" . ($this->dir[0] === "/" ? "" : "/") . $this->dir . "/$name";
@@ -202,7 +216,7 @@ class Pdf
                 $boxes[$key] = $line;
             }
         }
-        file_put_contents($this->dir . "/page.html", $this->report->printHtml($this->name, "chrome", $this->localAssets(), $boxes));
+        file_put_contents($this->dir . "/page.html", $this->closed($this->report->printHtml($this->name, "chrome", $this->localAssets(), $boxes)));
         $wait = isset($this->options["wait"]) ? (int)$this->options["wait"] : 10000;
         // charts measure the window: as wide as the paper between its margins (96 pixels to the inch)
         $width = (int)round(($this->paper["width"] - 2 * $this->paper["margin"]) / 25.4 * 96);
@@ -301,7 +315,7 @@ class Pdf
     // Chrome pictures its window: a first run says how tall the page is
     protected function chromeImage($format)
     {
-        file_put_contents($this->dir . "/page.html", $this->imageHtml("chrome", PrintMode::HEIGHT_SCRIPT));
+        file_put_contents($this->dir . "/page.html", $this->closed($this->imageHtml("chrome", PrintMode::HEIGHT_SCRIPT)));
         $wait = isset($this->options["wait"]) ? (int)$this->options["wait"] : 10000;
         list($width) = PrintMode::imageSize($this->paper, "chrome");
         $run = function ($height, $args, $made) use ($wait, $width) {

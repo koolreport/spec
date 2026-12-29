@@ -1,5 +1,14 @@
 # Change Log
 
+## Version 1.0.1
+1. A PDF or picture that follows the page says what was chosen in the page's form ("Year: 2026"), at the form's place, as the Excel workbook does; before, a printed amount came without the year it was of. Ejected print views too
+2. Security, strict mode: a column's name or label can no longer carry HTML or JavaScript into the page, whether it is written in the spec (an error) or comes with the data, as from `transpose` or `cube` (shown as text)
+3. Security, strict mode: a text of the data that begins a tag is shown as text by charts and pivot tables too, in tooltips, legends and headers (`<b` is shown as `‹b`); before, only Table and DataTables did
+4. Eject: line breaks and `?>` in notes, column names and formulas stay inside their comments
+5. Eject with `"strict" => true`: the PHP shows data as text as well (`escapeHtml`, and a small method `textOnly()` for charts). Without it, ejected code is as before
+6. CSV: a column's name that a spreadsheet would run as a formula is written as text, as values are; a quote after a backslash no longer ends the text. A negative amount that the database gives as text (`"-12.50"`) is a number again, before it was written `'-12.50`
+7. Security, strict mode: the settings of a widget may hold no address (`http://...`, `file://...`, `url(...)`, `../a.png`), and pages printed by Chrome load only their own files; `images/a.png`, `path://...` and base64 pictures stay allowed
+
 ## Version 1.0.0
 1. Datasets: values set in PHP (`params`) are fixed; a spec may replace only the new `defaults`. A spec that binds a fixed value is an error
 2. Strict mode: no HTML in widget settings, options and inline rows; Tables show data as text; only a list of widget and column settings, with values of the kind each takes

@@ -1,7 +1,7 @@
 {
     "name": "koolreport/spec",
     "description": "Declarative KoolReport reports: describe data, pipeline and widgets in JSON; validated before running, no PHP code in the report",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "keywords": ["koolreport", "report", "declarative", "json", "spec", "ai", "php reporting"],
     "homepage": "https://www.koolreport.com",
     "type": "library",

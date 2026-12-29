@@ -493,10 +493,10 @@ class Ejector
             $default = isset($def["default"]) ? $def["default"] : null;
             if (is_string($default) && in_array($type, array("date", "dateRange"), true) && !RelativeDate::isDate($default) && strpos($default, "..") === false
                 && !$this->params->isAll($name)) {
-                $comment = " // \"$default\" in the spec, as of " . date("Y-m-d");
+                $comment = " // \"" . static::comment($default) . "\" in the spec, as of " . date("Y-m-d");
             }
             if (isset($def["note"])) {
-                $comment .= ($comment === "" ? " // " : "; ") . $def["note"];
+                $comment .= ($comment === "" ? " // " : "; ") . static::comment($def["note"]);
             }
             $lines[] = "            " . $this->export($name) . " => " . $this->export($value) . ",$comment";
         }
@@ -570,10 +570,10 @@ class Ejector
         }
         foreach ($this->orderedStores() as $store) {
             $def = $this->stores()[$store];
-            $comment = "        // $store: " . $this->explainer->describeSource($def);
+            $comment = "        // $store: " . static::comment($this->explainer->describeSource($def));
             $body[] = rtrim(preg_replace('/\*\*(.+?)\*\*/', '$1', $comment), ":");
             if (isset($def["note"])) {
-                $body[] = "        // " . $def["note"];
+                $body[] = "        // " . static::comment($def["note"]);
             }
             $pre = array();
             $chain = $this->sourceCode($store, $def, $pre);
@@ -696,7 +696,7 @@ class Ejector
     {
         $name = Registry::stepName($step);
         $p = $step[$name];
-        $note = isset($step["note"]) ? " // " . $step["note"] : "";
+        $note = isset($step["note"]) ? " // " . static::comment($step["note"]) : "";
         $extensions = isset($this->options["extensions"]["steps"]) ? $this->options["extensions"]["steps"] : array();
         if (isset($extensions[$name])) {
             $impl = $extensions[$name];
@@ -768,7 +768,7 @@ class Ejector
                 if (Expression::resultType(Expression::bindParams(Expression::parse($expression, $functions), $this->params)) === "string") {
                     $code = "array(\"exp\" => $code, \"type\" => \"string\")";
                 }
-                $lines[] = "                " . $this->export($column) . " => $code, // $expression";
+                $lines[] = "                " . $this->export($column) . " => $code, // " . static::comment($expression);
             }
             return "\n            ->pipe(new $class(array(\n" . implode("\n", $lines) . "\n            )))$note";
         }
@@ -1600,7 +1600,7 @@ PHP;
     {
         $out = "";
         if (isset($node["note"])) {
-            $out .= "<?php // " . str_replace("?>", "? >", $node["note"]) . " ?>\n";
+            $out .= "<?php // " . static::comment($node["note"]) . " ?>\n";
         }
         if (isset($node["when"])) {
             $out .= "<?php if (" . $this->whenCode($node["when"]) . "): ?>\n";
@@ -1692,7 +1692,18 @@ PHP;
         $lines = array();
         $isCard = Registry::widgetClass($node["widget"]) === "koolreport\\widgets\\koolphp\\Card";
         if (isset($node["data"]) && !$isCard) {
-            $lines[] = "    \"dataSource\" => \$this->dataStore(" . $this->export($node["data"]) . "),";
+            $source = "\$this->dataStore(" . $this->export($node["data"]) . ")";
+            $names = !isset($node["columns"]) || strpos($class, "\\koolreport\\pivot\\") === 0;   // names of columns that come from the data
+            if (!empty($this->options["strict"]) && ($names || ltrim($class, "\\") !== Names::TABLES[0])) {
+                $this->methods["textOnly"] = static::sourceOf(__NAMESPACE__ . "\\Names", "textOnly");
+                $this->methods["safeName"] = str_replace("Validator::SCRIPT", $this->export(Validator::SCRIPT), static::sourceOf(__NAMESPACE__ . "\\Names", "safeName"));
+                $tags = !in_array(ltrim($class, "\\"), Names::TABLES, true);
+                $source = "\$this->textOnly($source" . ($names || !$tags ? ", " . ($names ? "true" : "false") : "") . ($tags ? "" : ", false") . ")";
+            }
+            $lines[] = "    \"dataSource\" => $source,";
+        }
+        if (!empty($this->options["strict"]) && in_array(Registry::widgetClass($node["widget"]), Names::TABLES, true)) {
+            $lines[] = "    \"escapeHtml\" => true,   // names and texts of the data may have HTML in them: shown as text";
         }
         foreach ($settings as $key => $value) {
             if ($isCard && in_array($key, array("value", "baseValue"), true) && isset($node["data"]) && is_string($value) && !is_numeric($value)) {
@@ -1706,7 +1717,7 @@ PHP;
                         $format = $colSettings["format"];
                         unset($colSettings["format"]);
                         $code = $this->openArray($colSettings, 2) . "\"formatValue\" => " . $this->formatClosure($format) . ")";
-                        $cols[] = "        " . $this->export($col) . " => $code, // $format";
+                        $cols[] = "        " . $this->export($col) . " => $code, // " . static::comment($format);
                     } else {
                         $cols[] = "        " . $this->export($col) . " => " . $this->export($colSettings, 2) . ",";
                     }
@@ -1742,7 +1753,12 @@ PHP;
         $closure = $this->closureFor($format, "row");
         // formatValue gets ($value, $row): put the cell in the row as "value", as the spec does
         $closure = preg_replace('/^function \(\$row\)/', 'function ($value, $row)', $closure);
-        return str_replace("{ return ", "{ \$row[\"value\"] = \$value; return ", $closure);
+        $closure = str_replace("{ return ", "{ \$row[\"value\"] = \$value; return ", $closure);
+        if (empty($this->options["strict"])) {
+            return $closure;
+        }
+        // strict mode: a table prints what a formatValue gives as HTML, and a value of the data is only text
+        return preg_replace('/(.*)\breturn (.*); \}$/s', '$1return htmlspecialchars((string) ($2), ENT_QUOTES, "UTF-8"); }', $closure);
     }
 
     protected function formCode($names, $submit)
@@ -1797,6 +1813,9 @@ PHP;
             }
             $code = substr($this->export($settings, 1), 0, -1);
             if ($data !== null) {
+                if (!empty($this->options["strict"])) {
+                    $settings["escapeHtml"] = true;
+                }
                 $code = $this->openArray($settings, 1) . "\"dataStore\" => $data";
             }
             if ($isParent) {
@@ -1887,6 +1906,12 @@ PHP;
     {
         $name = preg_replace('/[^A-Za-z0-9_]/', "_", $name);
         return preg_match('/^[0-9]/', $name) ? "_$name" : $name;
+    }
+
+    /** The spec's words in a "//" comment: a line break or "?>" would end it, and what follows would be code */
+    protected static function comment($text)
+    {
+        return str_replace("?>", "? >", preg_replace('/[\r\n]+/', " ", (string) $text));
     }
 
     protected function docLines($lines)

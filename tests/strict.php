@@ -221,3 +221,158 @@ if (class_exists("koolreport\\datagrid\\DataTables")) {
     check("descriptions: DataTables options have their text, parents included", isset($d["ajaxUrl"]) && strpos($d["ajaxUrl"], "AJAX") !== false && count($d) > 10, json_encode(array_slice($d, 0, 3)));
 }
 check("descriptions: an unknown class has none", \koolreport\spec\WidgetOptions::descriptions("koolreport\\NoSuchWidget") === array());
+
+// --- Column names and labels: from the spec, and from the data ---
+$rowsAs = function ($name) { return array(array("a" => "x", $name => 1), array("a" => "y", $name => 2)); };
+class StrictTestRows extends \koolreport\datasources\ArrayDataSource
+{
+    public function query($query)
+    {
+        return $this;
+    }
+
+    public function params($params)
+    {
+        return $this;
+    }
+}
+$page = function ($rows, $steps, $node, $strict = true) {   // the rows as a query gives them
+    $r = new SpecReport(array("version" => 1, "data" => array("o" => array("dataset" => "d", "steps" => $steps)), "layout" => array($node + array("data" => "o"))), array("strict" => $strict,
+        "dataSources" => array("app" => array("class" => "StrictTestRows", "dataFormat" => "associate", "data" => $rows)), "datasets" => array("d" => array("source" => "app", "query" => "SELECT 1"))));
+    $r->run();
+    return $r->render(null, true);
+};
+foreach (array("<img src=x onerror=krx()>", "</script><script>krx()</script>", "javascript:krx()", "js:krx()", "function(){krx()}", "(a) => krx()") as $evil) {
+    $strictErrors = function ($data) {
+        return errorsFor(array("version" => 1, "data" => array("o" => $data), "layout" => array(array("widget" => "Table", "data" => "o"))), array("strict" => true));
+    };
+    $rows = array(array("a" => "x", "n" => 1));
+    foreach (array("rows" => array("rows" => $rowsAs($evil)), "rename" => array("rows" => $rows, "steps" => array(array("rename" => array("n" => $evil)))),
+        "meta label" => array("rows" => $rows, "steps" => array(array("meta" => array("n" => array("label" => $evil))))), "copy" => array("rows" => $rows, "steps" => array(array("copy" => array($evil => "n")))),
+        "trim" => array("rows" => $rows, "steps" => array(array("trim" => array($evil))))) as $where => $data) {
+        check("strict: $where may not name a column $evil", hasError($strictErrors($data), "data.o", "name or label of a column"), json_encode($strictErrors($data)));
+    }
+    // a value of the data that becomes a column's name: nobody wrote it in the spec
+    $steps = array(array("transpose" => "firstColumn"));
+    $rows = array(array("k" => $evil, "v" => 1), array("k" => "fine", "v" => 2));
+    foreach (array("Table", "google.ColumnChart") as $widget) {
+        $html = $page($rows, $steps, array("widget" => $widget));
+        check("strict: $evil from the data as a column of $widget is only text", strpos($html, "fine") !== false && strpos($html, "krx()") !== false
+            && !preg_match('/<img|<script>krx|(?<![a-z])[:,\[]\s*(krx\(\)|function\(\)\{krx|\(a\) => krx)/', $html), $html);
+    }
+}
+$html = $page(array(array("x" => 1, "function" => 2)), array(array("meta" => array("x" => array("label" => "< 18 & 5 > 3"), "function" => array("label" => "function")))), array("widget" => "Table"));
+check("strict: ordinary names stay readable", strpos($html, "‹ 18 & 5 › 3") !== false && preg_match('/>\s*function\s*</', $html), $html);
+$html = $page(array(array("x" => 1)), array(array("meta" => array("x" => array("label" => "<i>mine</i>")))), array("widget" => "Table"), false);
+check("not strict: a label is the developer's own HTML, as before", strpos($html, "<i>mine</i>") !== false, $html);
+
+// --- Ejected code: the spec's words stay in their comments ---
+foreach (array("x\nkrx();//", "x\rkrx();//", "?><?php krx(); ?>", "*/ krx(); /*") as $evil) {
+    $files = \koolreport\spec\Ejector::eject(array("version" => 1, "title" => $evil, "params" => array("y" => array("type" => "number", "default" => 1, "note" => $evil)),
+        "data" => array("o" => array("rows" => array(array("a" => 1, "b\nkrx();//" => 2)), "note" => $evil, "steps" => array(array("limit" => 5, "note" => $evil)))),
+        "layout" => array(array("widget" => "Table", "data" => "o", "note" => $evil), array("text" => $evil, "note" => $evil))), "MyReport", array());
+    $code = 0;
+    foreach ($files as $file) {
+        foreach (token_get_all($file) as $t) {
+            $code += is_array($t) && $t[0] === T_STRING && $t[1] === "krx" ? 1 : 0;
+        }
+    }
+    check("eject: " . json_encode($evil) . " in notes and names is never code", $code === 0 && strpos(implode($files), "krx") !== false, implode("\n", $files));
+}
+
+call_user_func(function () use ($page) {   // names of its own
+// --- A text of the data is only text, whatever shows it: on the page, on paper and in ejected code ---
+$evils = array("<img src=x onerror=krx()>", "\"><svg onload=krx()>", "</script><script>krx()</script>", "' onmouseover=krx() x='", "\" onmouseover=krx() x=\"", "<!--<script>krx()");   // the last one makes a script swallow the page after it
+$evilRows = array();
+foreach ($evils as $i => $evil) {
+    $evilRows[] = array("name" => $evil, "city" => $evils[($i + 1) % 6], "v" => $i + 1, "w" => 5);
+}
+$cube = array(array("cube" => array("row" => "name", "column" => "city", "sum" => "v")));
+$shows = array("Table" => array(null, array()), "Table, a format" => array(null, array("columns" => array("name" => array("format" => "value & '!'"), "v" => array()))), "Table, a cube" => array($cube, array()),
+    "Table, turned" => array(array(array("transpose" => "firstColumn")), array()), "google.ColumnChart" => array(null, array("columns" => array("name" => array(), "v" => array()))),
+    "google.ColumnChart, a cube" => array($cube, array()), "google.Timeline" => array(null, array("columns" => array("name" => array(), "city" => array(), "v" => array("type" => "number"), "w" => array("type" => "number")))));
+foreach (array("DataTables" => "koolreport\\datagrid\\DataTables", "apexcharts.PieChart" => "koolreport\\apexcharts\\PieChart", "apexcharts.ColumnChart" => "koolreport\\apexcharts\\ColumnChart",
+    "chartjs.ColumnChart" => "koolreport\\chartjs\\ColumnChart", "echarts.PieChart" => "koolreport\\echarts\\PieChart", "morris.Bar" => "koolreport\\morris_chart\\Bar", "d3.PieChart" => "koolreport\\d3\\PieChart") as $widget => $class) {
+    if (class_exists($class)) {
+        $shows[$widget] = array(null, $widget === "DataTables" ? array() : array("columns" => array("name" => array(), "v" => array())));
+        $shows["$widget, turned"] = array($widget === "DataTables" ? array(array("transpose" => "firstColumn")) : $cube, array());
+    }
+}
+if (class_exists("koolreport\\pivot\\widgets\\PivotTable")) {
+    $shows["PivotTable"] = array(array(array("pivot" => array("rows" => array("name"), "columns" => array("city"), "aggregates" => array("sum" => array("v"))))), array());
+}
+// a tag, or an attribute after the end of a quoted one; JSON has "<" as it is
+$runs = '/<img src=x|<svg onload|<!--<script|<\/script><script>krx|<[a-z]+\s[^>]*?=(?:\'[^\'<>]*\'|"[^"<>]*")\s*onmouseover=krx/i';
+$ejectDir = sys_get_temp_dir() . "/spec-strict-" . getmypid();
+@mkdir($ejectDir);
+$n = 0;
+foreach ($shows as $name => $show) {
+    $spec = array("version" => 1, "data" => array("o" => array("dataset" => "d") + ($show[0] ? array("steps" => $show[0]) : array())), "layout" => array(array("widget" => explode(",", $name)[0], "data" => "o") + $show[1]));
+    $options = array("strict" => true, "dataSources" => array("app" => array("class" => "StrictTestRows", "dataFormat" => "associate", "data" => $evilRows)), "datasets" => array("d" => array("source" => "app", "query" => "SELECT 1")));
+    $made = array();
+    $r = new SpecReport($spec, $options);
+    $r->run();
+    $made["the page"] = $r->render(null, true);
+    $r = new SpecReport($spec, $options);
+    $r->run();
+    $made["the page on paper"] = $r->printHtml();
+    $class = "StrictEjected" . ++$n;
+    foreach (\koolreport\spec\Ejector::eject($spec, $class, $options) as $file => $code) {
+        file_put_contents("$ejectDir/$file", $code);
+    }
+    require_once "$ejectDir/$class.php";
+    $r = new $class();
+    $r->run();
+    $made["ejected code"] = $r->render(null, true);
+    foreach ($made as $where => $html) {
+        // DataTables has the rows as JSON in its script too, where a tag is a text
+        $html = preg_replace_callback('/rawData = (.*)/', function ($m) { return str_replace(array("<img", "<svg"), array("(img", "(svg"), $m[1]); }, $html);
+        check("data: $name shows a script of the data as text, in $where", strpos($html, "krx()") !== false && !preg_match($runs, $html, $m), isset($m[0]) ? $m[0] : substr($html, 0, 300));
+        unset($m);
+    }
+}
+array_map("unlink", glob("$ejectDir/*.php"));
+@rmdir($ejectDir);
+check("data: the test sees such a script", preg_match($runs, $page($evilRows, $cube, array("widget" => "Table"), false)) === 1);
+$store = new \koolreport\core\DataStore(array(array("name" => "a < b", "size" => "< 18", "Men's" => "Men's wear", "n" => 5)), array("columns" => array("name" => array("type" => "string"), "size" => array(), "Men's" => array(), "n" => array())));
+check("data: ordinary texts stay as they are", \koolreport\spec\Names::textOnly($store, true) === $store);
+$store = new \koolreport\core\DataStore(array(array("a" => "<b>x</b>")), array("columns" => array("a" => array())));
+check("data: the store keeps its own text", \koolreport\spec\Names::textOnly($store)->get(0, "a") === "‹b>x‹/b>" && $store->get(0, "a") === "<b>x</b>");
+foreach (array("' onmouseover=krx() x='", "\" onfocus=krx() x=\"") as $evil) {
+    $errors = errorsFor(array("version" => 1, "data" => array("o" => array("rows" => array(array("n" => 1)), "steps" => array(array("rename" => array("n" => $evil))))), "layout" => array()), array("strict" => true));
+    check("strict: a step may not name a column $evil", hasError($errors, "data.o", "name or label of a column"), json_encode($errors));
+}
+
+// --- No addresses in what a widget is given: a chart would load them, in a PDF from inside the server's network ---
+$chart = function ($options) { return errorsFor(array("version" => 1, "data" => array("o" => array("rows" => array(array("a" => "x", "n" => 1)))),
+    "layout" => array(array("widget" => "chartjs.ColumnChart", "data" => "o", "options" => $options))), array("strict" => true)); };
+foreach (array("http://10.0.0.1/x", " https://x.example/y.png", "ht\ttp://x.example", "//x.example/y", "\\\\x\\y", "file:///etc/hosts", "image://http://x.example", "url(http://x.example)", "u rl(x)", "data:image/svg+xml,x", "ftp://x") as $address) {
+    check("strict: no address in an option: " . json_encode($address), hasError($chart(array("title" => array("text" => $address))), "layout[0].options.title.text", "addresses are not allowed"), implode(" | ", $chart(array("title" => array("text" => $address)))));
+}
+foreach (array("backgroundImage" => "/admin/delete", "src" => array("/a/b.png", "x"), "path" => "../x.png", "image" => "a/b?c=.png") as $key => $v) {
+    check("strict: no path in the setting $key", hasError($chart(array("x" => array($key => $v))), "layout[0].options.x.$key", "addresses are not allowed"), implode(" | ", $chart(array("x" => array($key => $v)))));
+}
+foreach (array("Source: https://www.koolreport.com/data", "24/7 and km/h", "path://M10 10L20,20", "Ratio a:b", "images/a-1.png", "rgba(1,2,3,.5)", "data:image/png;base64,iVBORw0KGgo=") as $text) {
+    check("strict: an ordinary text stays: $text", !$chart(array("title" => array("text" => $text), "icon" => strpos($text, "://M") ? $text : "circle")), implode(" | ", $chart(array("title" => array("text" => $text)))));
+}
+foreach (array(true, false) as $strict) {
+    $pdf = new \koolreport\spec\Pdf();
+    $r = new \koolreport\spec\SpecReport(array("version" => 1, "data" => array("o" => array("rows" => array(array("n" => 1)))), "layout" => array(array("heading" => "x"))), array("strict" => $strict));
+    $html = \Closure::bind(function () use ($r) { $this->report = $r; return $this->closed("<html>\n<head>\n</head></html>"); }, $pdf, "koolreport\\spec\\Pdf")->__invoke();
+    check("strict: a PDF's page " . ($strict ? "may load only its own files" : "is left as it was"), (strpos($html, "img-src file:") !== false) === $strict, $html);
+}
+
+// --- Formulas of a column stay in their comments in ejected code ---
+foreach (array("\n", "\r", "\r\n", " ?> ") as $break) {
+    $code = 0;
+    foreach (array("value & 'z{$break}krx(); //'", "if(value > 1, 'a{$break}krx(); //', value)") as $formula) {
+        foreach (\koolreport\spec\Ejector::eject(array("version" => 1, "data" => array("o" => array("rows" => array(array("n" => 1)), "steps" => array(array("calculate" => array("c" => str_replace("value", "n", $formula)))))),
+            "layout" => array(array("widget" => "Table", "data" => "o", "columns" => array("n" => array("format" => $formula))))), "MyReport", array()) as $file) {
+            foreach (token_get_all($file) as $t) {
+                $code += is_array($t) && ($t[0] === T_STRING && $t[1] === "krx" || $t[0] === T_INLINE_HTML && strpos($t[1], "krx") !== false) ? 1 : 0;
+            }
+        }
+    }
+    check("eject: " . json_encode($break) . " in a formula is never code", $code === 0, $code);
+}
+});

@@ -349,6 +349,7 @@ side, page numbers; without the form, download links, breadcrumb and `about`.
   in (default 1cm). In `header` and `footer`, `{page}`, `{pages}` and `{date}` are the page number, the number of pages
   and the day; other names are the report's inputs.
 - `"pageBreak": true` on an item (or a row, not an item inside one) starts it on a new page.
+- Where the page has its form, paper says what was chosen: "Year: 2026 · Country: All".
 - `"only": "screen"` or `"only": "print"` shows an item on one of the two: a wide table on screen, a short one on paper.
 
 #### A PDF of its own
@@ -365,7 +366,7 @@ the page is not in it until it is added here.
 ]}
 ```
 
-It takes the nodes of `layout`, except forms, download links and breadcrumbs, and without `only` and `drill`.
+It takes the nodes of `layout`, except forms, download links and breadcrumbs, and without `only` and `drill`. Say yourself what was chosen, as above with `{year}`.
 
 What makes the PDF is the developer's choice, in PHP, never in the spec:
 
@@ -555,11 +556,15 @@ its own timeout. Ejected PHP has no limits: it is the developer's code.
 
 What a spec cannot do, whoever wrote it, when the report runs with `"strict" => true`:
 
+- **No addresses.** A widget cannot load anything from elsewhere (`http://...`, `file://...`, `url(...)`, `../a.png`), neither
+  in the page nor on the server that prints it as a PDF. A picture beside the page (`images/a.png`), a drawing
+  (`path://...`) and a picture written out (`data:image/png;base64,...`) are allowed.
 - **No SQL and no data sources.** A spec reads only the datasets named in PHP, inline rows, and other data stores
   (`from`, `join`). Values a dataset fixes in PHP (`"params"`) cannot be changed by the spec; only its
   `"defaults"` can. Columns marked `"hidden"` are removed right after the query, before any step sees them.
 - **No code.** Expressions are parsed and evaluated without `eval()`; steps and functions are the listed ones plus
-  the extensions PHP adds by name. No JavaScript and no HTML go into the page (see the list above).
+  the extensions PHP adds by name. No JavaScript and no HTML go into the page (see the list above), not from the spec
+  and not from the data: a customer called `<script>...` is a text in every table, chart, pivot table and file.
 - **Bounded work.** The limits above stop a spec that reads, joins or keeps too many rows, or runs too long.
 - **Checked first.** The whole spec is validated before anything runs; an invalid spec runs nothing.
 
@@ -569,7 +574,7 @@ What stays the developer's job:
 - who may open the page and with which values: params come from the URL, so a value that must not change belongs in
   the dataset's `"params"` in PHP;
 - extensions: an extension step or function runs as PHP, with the same trust as the rest of the app;
-- ejected reports: plain PHP the developer owns, without strict mode or limits.
+- ejected reports: plain PHP the developer owns, without limits. Ejected with `"strict" => true`, their widgets show data as text.
 
 ## About this report
 

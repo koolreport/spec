@@ -215,6 +215,12 @@ class SpecReport extends \koolreport\KoolReport
         }
     }
 
+    /** @internal Whether it runs in strict mode */
+    public function isStrict()
+    {
+        return !empty($this->specOptions["strict"]);
+    }
+
     /**
      * The report's params: typed values (the defaults declared in the spec, overridden by valid
      * values in options["params"]; undeclared names are ignored) and the notices for invalid ones
@@ -371,7 +377,11 @@ class SpecReport extends \koolreport\KoolReport
             return $nodes[$store] = $node;
         };
         foreach (Utility::get($this->specOptions, "__only", array_keys($data)) as $store) {
-            $guard($build($store), "data.$store", "it holds")->pipe($this->dataStore($store));
+            $node = $guard($build($store), "data.$store", "it holds");
+            if (!empty($this->specOptions["strict"])) {
+                $node = $node->pipe(new Names());
+            }
+            $node->pipe($this->dataStore($store));
         }
     }
 
@@ -1199,9 +1209,20 @@ class SpecReport extends \koolreport\KoolReport
             unset($params["dataSource"], $params["dataStore"]);
         }
         $strict = !empty($this->specOptions["strict"]);
-        if ($strict && in_array(Registry::widgetClass($node["widget"]), array("koolreport\\widgets\\koolphp\\Table", "koolreport\\datagrid\\DataTables"), true)) {
-            // Strict mode: data values are shown as text, whatever the store holds
-            $params["escapeHtml"] = true;
+        if ($strict) {
+            $class = Registry::widgetClass($node["widget"]);
+            if (in_array($class, Names::TABLES, true)) {
+                // data values are shown as text, whatever the store holds
+                $params["escapeHtml"] = true;
+            }
+            if (isset($params["dataSource"]) && $class !== Names::TABLES[0]) {   // all but Table have the rows in a script too
+                $params["dataSource"] = $params["dataStore"] = Names::textOnly($params["dataSource"], strpos($class, "koolreport\\pivot\\") === 0, $class !== Names::TABLES[1]);
+                foreach (array("value", "baseValue") as $key) {
+                    if (isset($params[$key])) {
+                        $params[$key] = Names::plain($params[$key]);
+                    }
+                }
+            }
         }
         if (isset($params["columns"]) && is_array($params["columns"])) {
             foreach ($params["columns"] as $column => $settings) {

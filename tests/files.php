@@ -44,6 +44,8 @@ check("csv file: the columns the page shows", $file("all")["content"] === $bom .
 check("csv file: its own columns, labels and separator", $file("some")["content"] === $bom . "\"Số tiền\";city\n1200.5;\"Huế; \"\"A\"\"\"\n-3;\"Paris\tX\"\n", $file("some")["content"]);
 check("csv file: tabs, no column names", $file("tabs")["content"] === $bom . "'=1+1\t\"Huế; \"\"A\"\"\"\n1e5\t\"Paris\tX\"\n", json_encode($file("tabs")["content"]));
 check("csv file: name and type", $file("some")["name"] === "sales-for-the-bank-" . date("Y-m-d") . ".csv" && $file("some")["type"] === "text/csv; charset=utf-8");
+$csv = \koolreport\spec\DataFile::csvText(array(array("a" => "-12.50", "b" => "\\\",=1+1,\"", "c" => array("=1+1", "x")), array("a" => "+x", "b" => "C:\\", "c" => "\n=1+1")), array("a" => "=1+1", "b" => "B", "c" => "@SUM(1)"));
+check("csv: no formula from a name, a list or a text that ends its quotes; a negative amount stays a number", $csv === $bom . "'=1+1,B,'@SUM(1)\n-12.50,\"\\\"\",=1+1,\"\"\",\"'=1+1, x\"\n'+x,\"C:\\\",\"'\n=1+1\"\n", json_encode($csv));
 check("json file: values as in the data", $file("json-1")["content"] === '[{"day":"2024-01-31","amount":1200.5,"code":"=1+1"},{"day":"2024-02-29","amount":-3.0,"code":"1e5"}]' && $file("json-1")["type"] === "application/json", $file("json-1")["content"]);
 check("json file: its own columns, null kept", $file("json-2")["content"] === '[{"none":null,"city":"Huế; \"A\"","amount":1200.5},{"none":null,"city":"Paris\tX","amount":-3.0}]', $file("json-2")["content"]);
 try {

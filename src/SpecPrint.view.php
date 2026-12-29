@@ -1,7 +1,8 @@
 <?php
 /**
  * The report on paper: a whole HTML page a PDF engine prints. Same title, notices and layout as SpecReport.view.php,
- * without what a reader of paper cannot use (forms, download links, breadcrumbs, the folded panels).
+ * without what a reader of paper cannot use (download links, breadcrumbs, the folded panels); a form is
+ * printed as what was chosen in it.
  */
 use koolreport\spec\PrintMode;
 use koolreport\spec\Registry;

@@ -24,26 +24,26 @@ class DataFile
      */
     public static function csvText($rows, $columns, $delimiter = ",", $header = true)
     {
-        $out = fopen("php://temp", "w+");
-        fwrite($out, "\xEF\xBB\xBF");
-        if ($header) {
-            fputcsv($out, array_values($columns), $delimiter, "\"", "\\");
-        }
-        foreach ($rows as $row) {
-            $line = array();
-            foreach (array_keys($columns) as $key) {
-                $value = isset($row[$key]) ? $row[$key] : "";
-                // a text a spreadsheet would run as a formula is written as text
-                if (is_string($value) && $value !== "" && strpos("=+-@\t\r", $value[0]) !== false) {
-                    $value = "'" . $value;
+        $line = function ($values) use ($delimiter) {
+            foreach ($values as $i => $value) {
+                $text = is_array($value) ? implode(", ", $value) : (string)$value;
+                // a text a spreadsheet would run as a formula is written as text; "-12.50" is a number
+                if ($text !== "" && strpos("=+-@\t\r\n", $text[0]) !== false && !is_numeric($text)) {
+                    $text = "'" . $text;
                 }
-                $line[] = is_array($value) ? implode(", ", $value) : $value;
+                // not fputcsv(): after a backslash it leaves a quote as it is, and a spreadsheet ends the text there
+                $values[$i] = strpbrk($text, $delimiter . "\"\\ \t\r\n") === false ? $text : "\"" . str_replace("\"", "\"\"", $text) . "\"";
             }
-            fputcsv($out, $line, $delimiter, "\"", "\\");
+            return implode($delimiter, $values) . "\n";
+        };
+        $content = "\xEF\xBB\xBF" . ($header ? $line(array_values($columns)) : "");
+        foreach ($rows as $row) {
+            $values = array();
+            foreach (array_keys($columns) as $key) {
+                $values[] = isset($row[$key]) ? $row[$key] : "";
+            }
+            $content .= $line($values);
         }
-        rewind($out);
-        $content = stream_get_contents($out);
-        fclose($out);
         return $content;
     }
 
