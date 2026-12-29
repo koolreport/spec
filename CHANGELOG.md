@@ -1,5 +1,9 @@
 # Change Log
 
+## Version 1.0.2
+1. Security: the value of a param in the title of a chart (`"title": "{country}"`) is always shown as text, in the page and in ejected PHP
+2. Security, strict mode: every form of JavaScript that a widget would run is refused in its settings
+
 ## Version 1.0.1
 1. A PDF or picture that follows the page says what was chosen in the page's form ("Year: 2026"), at the form's place, as the Excel workbook does; before, a printed amount came without the year it was of. Ejected print views too
 2. Security, strict mode: a column's name or label can no longer carry HTML or JavaScript into the page, whether it is written in the spec (an error) or comes with the data, as from `transpose` or `cube` (shown as text)

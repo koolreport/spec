@@ -1189,7 +1189,10 @@ class SpecReport extends \koolreport\KoolReport
         }
         if (isset($params["title"]) && is_string($params["title"])) {
             // {param} in a widget title, as in headings; escaped where the widget prints its title as HTML
-            $params["title"] = $this->specParams->interpolate($params["title"], Registry::titleIsHtml(Registry::widgetClass($node["widget"])));
+            $html = Registry::titleIsHtml(Registry::widgetClass($node["widget"]));
+            $title = $this->specParams->interpolate($params["title"], $html);
+            // a chart writes "function(){...}" and "js:..." in its settings as code: a chosen value is a text
+            $params["title"] = $html || $title === $params["title"] ? $title : Names::safeName($title, !empty($this->specOptions["strict"]));
         }
         if (isset($node["drill"], $node["data"])) {
             $event = Registry::drillEvent(Registry::widgetClass($node["widget"]));

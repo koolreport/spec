@@ -362,6 +362,66 @@ foreach (array(true, false) as $strict) {
     check("strict: a PDF's page " . ($strict ? "may load only its own files" : "is left as it was"), (strpos($html, "img-src file:") !== false) === $strict, $html);
 }
 
+// --- All that core writes as code is refused, whatever way it is written ---
+foreach (array("functiona=(window.HIT=1)||b()", "functiona=HIT,{}", "\0function(){HIT}()", " (HIT,\n()=>1)", "(HIT)||(a=>1)", "FUNCTION a(){}", "js:HIT", "x=>HIT") as $code) {
+    $spec = array("version" => 1, "data" => array("d" => array("rows" => array(array("c" => "France", "a" => 5)))),
+        "layout" => array(array("widget" => "google.ColumnChart", "data" => "d", "title" => $code, "options" => array("legend" => array("position" => $code)))));
+    $e = errorsFor($spec, array("strict" => true));
+    check("strict: no code in a title or an option: " . json_encode($code), hasError($e, "layout[0].title", "JavaScript") && hasError($e, "layout[0].options.legend.position", "JavaScript"), implode(" | ", $e));
+}
+foreach (array("function", "Functional areas", "Functions (2024)", "Sales (France)", "(all) countries", "Up to 5 (new)") as $text) {
+    check("strict: an ordinary title stays: $text", !errorsFor(array("version" => 1, "data" => array("d" => array("rows" => array(array("c" => "France", "a" => 5)))),
+        "layout" => array(array("widget" => "google.ColumnChart", "data" => "d", "title" => $text))), array("strict" => true)));
+}
+mt_srand(7);
+$parts = array("function", "Function", "js:", "javascript:", "(", ")", "()", "=>", "{", "}", "a", "HIT", " ", "\n", "\0", "\x0B", "\r", "=", ",", "'", "é", ";");
+$missed = array();
+$seen = 0;
+for ($i = 0; $i < 60000; $i++) {
+    $text = "";
+    for ($k = mt_rand(1, 7); $k > 0; $k--) {
+        $text .= $parts[mt_rand(0, count($parts) - 1)];
+    }
+    if (\koolreport\core\Utility::looksLikeJs($text)) {
+        $seen++;
+        if (!preg_match(\koolreport\spec\Validator::SCRIPT, $text)) {
+            $missed[json_encode($text)] = true;
+        }
+    }
+}
+check("strict: whatever core takes for code is refused (random texts)", $seen > 1000 && !$missed, "$seen seen; " . implode(" ", array_slice(array_keys($missed), 0, 8)));
+
+// --- A chosen value in a chart's title is a text, never code: in the page and in ejected PHP, strict or not ---
+foreach (array(true, false) as $strict) {
+    foreach (array("google.ColumnChart", "chartjs.ColumnChart", "apexcharts.ColumnChart", "echarts.BarChart") as $w) {
+        if (!class_exists(\koolreport\spec\Registry::widgetClass($w)) || ($w === "echarts.BarChart" && PHP_VERSION_ID < 70100)) {   // that package needs PHP 7.1
+            continue;
+        }
+        foreach (array("function(){window.HIT=1}()", "(()=>{window.HIT=1})()", "js:window.HIT=1", "javascript:window.HIT=1", "Men's wear") as $chosen) {
+            $spec = array("version" => 1, "params" => array("p" => array("type" => "string", "default" => "x")), "data" => array("d" => array("rows" => array(array("c" => "France", "a" => 5)))),
+                "layout" => array(array("widget" => $w, "data" => "d", "title" => "{p}")));
+            $r = new \koolreport\spec\SpecReport($spec, array("strict" => $strict, "params" => array("p" => $chosen)));
+            $pages = array("page" => $r->run()->render(true));
+            $class = "ChosenTitle" . md5($w . $chosen . ($strict ? "s" : ""));
+            $dir = sys_get_temp_dir() . "/$class";
+            @mkdir($dir);
+            foreach (\koolreport\spec\Ejector::eject($spec, $class, array("strict" => $strict)) as $name => $code) {
+                file_put_contents("$dir/$name", $code);
+            }
+            require_once "$dir/$class.php";
+            $e = new $class(array("p" => $chosen));
+            $pages["ejected"] = $e->run()->render(true);
+            array_map("unlink", glob("$dir/*"));
+            rmdir($dir);
+            $as = \koolreport\spec\Names::safeName($chosen, $strict);
+            foreach ($pages as $where => $html) {
+                check("chart title: a chosen value is a text, $where, $w, " . ($strict ? "strict" : "not strict") . ": $chosen",
+                    !\koolreport\core\Utility::looksLikeJs($as) && strpos($html, json_encode($as)) !== false, substr((string)strstr($html, "HIT"), 0, 80));
+            }
+        }
+    }
+}
+
 // --- Formulas of a column stay in their comments in ejected code ---
 foreach (array("\n", "\r", "\r\n", " ?> ") as $break) {
     $code = 0;

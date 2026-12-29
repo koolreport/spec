@@ -1682,6 +1682,12 @@ PHP;
             . "echo \"<nav class=\\\"koolreport-spec-breadcrumb\\\">\" . implode(\" › \", \$parts) . \"</nav>\\n\";\n?>\n";
     }
 
+    /** The method safeName() in the report's class: a name or a chosen value as a text no page would run */
+    protected function useSafeName()
+    {
+        $this->methods["safeName"] = str_replace("Validator::SCRIPT", $this->export(Validator::SCRIPT), static::sourceOf(__NAMESPACE__ . "\\Names", "safeName"));
+    }
+
     protected function widgetCode($node)
     {
         $class = "\\" . Registry::widgetClass($node["widget"]);
@@ -1696,7 +1702,7 @@ PHP;
             $names = !isset($node["columns"]) || strpos($class, "\\koolreport\\pivot\\") === 0;   // names of columns that come from the data
             if (!empty($this->options["strict"]) && ($names || ltrim($class, "\\") !== Names::TABLES[0])) {
                 $this->methods["textOnly"] = static::sourceOf(__NAMESPACE__ . "\\Names", "textOnly");
-                $this->methods["safeName"] = str_replace("Validator::SCRIPT", $this->export(Validator::SCRIPT), static::sourceOf(__NAMESPACE__ . "\\Names", "safeName"));
+                $this->useSafeName();
                 $tags = !in_array(ltrim($class, "\\"), Names::TABLES, true);
                 $source = "\$this->textOnly($source" . ($names || !$tags ? ", " . ($names ? "true" : "false") : "") . ($tags ? "" : ", false") . ")";
             }
@@ -1709,7 +1715,14 @@ PHP;
             if ($isCard && in_array($key, array("value", "baseValue"), true) && isset($node["data"]) && is_string($value) && !is_numeric($value)) {
                 $lines[] = "    " . $this->export($key) . " => \$this->dataStore(" . $this->export($node["data"]) . ")->get(0, " . $this->export($value) . "),";
             } elseif ($key === "title" && is_string($value) && preg_match('/\{[A-Za-z_][A-Za-z0-9_]*\}/', $value)) {
-                $lines[] = "    \"title\" => " . $this->textCode($value, Registry::titleIsHtml(Registry::widgetClass($node["widget"]))) . ",";
+                $html = Registry::titleIsHtml(Registry::widgetClass($node["widget"]));
+                $code = $this->textCode($value, $html);
+                if (!$html && preg_match_all('/\{(\w+)\}/', $value, $m) && array_intersect($m[1], array_keys($this->defs))) {
+                    // a chart writes "function(){...}" in its settings as code: a chosen value is a text
+                    $this->useSafeName();
+                    $code = "\$this->safeName($code" . (empty($this->options["strict"]) ? ", false" : "") . ")";
+                }
+                $lines[] = "    \"title\" => $code,";
             } elseif ($key === "columns" && is_array($value)) {
                 $cols = array();
                 foreach ($value as $col => $colSettings) {

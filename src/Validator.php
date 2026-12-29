@@ -16,8 +16,11 @@ namespace koolreport\spec;
 
 class Validator
 {
-    /** What KoolReport writes into a page as JavaScript instead of text. The bare word "function" is a value */
-    const SCRIPT = '/^\s*(?!function\s*$)(function\b|js:|javascript:|\(?[\w\s,]*\)?\s*=>)/i';
+    /**
+     * What KoolReport writes into a page as JavaScript instead of text: at least all that Utility::looksLikeJs() takes for code (anything that
+     * begins with "function" and ends with "}" or "()", or with "(" and has "=>"). The bare word "function" is a value
+     */
+    const SCRIPT = '/^[\s\x00\x0B]*(?!function\s*$)(function\b|function.*(\}|\(\))[\s\x00\x0B]*$|js:|javascript:|\(.*=>|[\w\s,]*=>)/is';
 
 
     protected $errors = array();

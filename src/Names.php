@@ -24,15 +24,16 @@ class Names extends \koolreport\core\Process
 
     /**
      * A column's name or label that may come from the data: the same to read, but no tag, no JavaScript, and no attribute ("' onclick=" in
-     * the name of a column whose name a table puts in an attribute); "Men's wear" stays
+     * the name of a column whose name a table puts in an attribute); "Men's wear" stays. $tags: false: only no JavaScript, for a title that
+     * a chart draws as text
      */
-    public static function safeName($name)
+    public static function safeName($name, $tags = true)
     {
         if (!is_string($name)) {
             return $name;
         }
-        $name = strtr($name, array("<" => "‹", ">" => "›"));
-        if (preg_match('/[\'"].*=/s', $name)) {
+        $name = $tags ? strtr($name, array("<" => "‹", ">" => "›")) : $name;
+        if ($tags && preg_match('/[\'"].*=/s', $name)) {
             $name = strtr($name, array("'" => "’", "\"" => "”"));
         }
         return preg_match(Validator::SCRIPT, $name) ? "“" . $name . "”" : $name;
