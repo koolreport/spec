@@ -1,5 +1,13 @@
 # Change Log
 
+## Version 1.0.3
+1. The Excel workbook that follows the page has the row of totals whenever the page's table shows one; before, only with `"showFooter": true`
+2. The explanation says "is empty" and "is not empty" for the conditions `= ""` and `!= ""`
+3. A Table shows an empty cell for a value the database does not know (NULL), no longer 0; number columns need core 6.8.4 for it
+4. The change on a Card with a `baseValue` is grey, no longer green or red: more is not always better (costs). Your own `cssStyle` stays as it is
+5. `cube` takes `"emptyValue"`: what a cell without rows holds, such as `null` for an empty one; it is 0 as before when not given
+6. Eject: a list to choose from is wide enough to read what is chosen
+
 ## Version 1.0.2
 1. Security: the value of a param in the title of a chart (`"title": "{country}"`) is always shown as text, in the page and in ejected PHP
 2. Security, strict mode: every form of JavaScript that a widget would run is refused in its settings
