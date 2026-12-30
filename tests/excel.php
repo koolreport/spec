@@ -128,6 +128,25 @@ check("excel own sheets: data only the page shows, as sheets to add", array_colu
     === array("Summary", "Sales by month", "By region"), json_encode(Excel::missing(mutate($sheetSpec, "exports.excel-1.sheets", array($sheetSpec["exports"]["excel-1"]["sheets"][3])), "excel-1")));
 check("excel own sheets: no notes about the page", Excel::warnings($sheetSpec, "excel-1") === array());
 $drafted = $bookSpec;
+// what the database does not know is an empty cell in a table of the page, not 0; a real 0 is one. The exported PHP too
+$unknown = array("version" => 1, "data" => array("d" => array("rows" => array(array("m" => "x", "a" => null), array("m" => "y", "a" => 0)))), "layout" => array(array("widget" => "Table", "data" => "d", "columns" => array("m" => array(), "a" => array("type" => "number", "decimals" => 2)))));
+$report = new \koolreport\spec\SpecReport($unknown, array("strict" => true));
+$report->run();
+preg_match_all('~<td rv="[^"]*"[^>]*>(.*?)</td>~s', $report->render(true), $cells);
+check("table: unknown is empty, 0 is 0", array_map("trim", $cells[1]) === array("x", "", "y", "0.00"), json_encode($cells[1]));
+check("table: unknown is empty in the exported PHP", strpos(json_encode(\koolreport\spec\Ejector::eject($unknown, "Unknown", array("strict" => true))), "emptyValue") !== false);
+// whether more is good or bad, nobody said: the change on a card is grey, unless the report has a style of its own
+$card = function ($more = array()) { return array("version" => 1, "data" => array("d" => array("rows" => array(array("a" => 5, "b" => 4)))), "layout" => array(array("widget" => "Card", "data" => "d", "value" => "a", "baseValue" => "b") + $more)); };
+$shown = function ($spec) { $r = new \koolreport\spec\SpecReport($spec); $r->run(); return preg_match('~<div class="card-indicator[^>]*>~', $r->render(true), $m) ? $m[0] : null; };
+check("card: the change is grey", strpos((string) $shown($card()), "color:#666") !== false, (string) $shown($card()));
+check("card: a style of its own stays", strpos((string) $shown($card(array("cssStyle" => array("indicator" => "color:navy")))), "#666") === false);
+check("card: grey in the exported PHP", strpos(json_encode(\koolreport\spec\Ejector::eject($card(), "Change")), "color:#666") !== false);
+// a column with a total brings the row of totals, as on the page; "showFooter": false hides it
+$totals = function ($more) {
+    $sheets = Excel::draft(array("version" => 1, "data" => array("d" => array("rows" => array(array("m" => 1, "a" => 5)))), "layout" => array(array("widget" => "Table", "data" => "d", "columns" => array("m" => array(), "a" => array("footer" => "sum"))) + $more)));
+    return isset($sheets["sheets"][0]["layout"][0]["showFooter"]);
+};
+check("excel: a total without showFooter", $totals(array()) && $totals(array("showFooter" => true)) && !$totals(array("showFooter" => false)));
 $drafted["exports"]["excel-1"] += json_decode(json_encode(Excel::draft($bookSpec)), true);
 check("excel draft: valid sheets that makes the same book", Validator::validate($drafted) === array() && Excel::book($drafted, "excel-1") == Excel::book($bookSpec, "excel-1"), json_encode(Validator::validate($drafted)));
 

@@ -356,6 +356,9 @@ class Explainer
                 if ($ref !== null && $ref[1] === null && isset($defs[$ref[0]]["type"]) && $defs[$ref[0]]["type"] === "dateRange") {
                     $text = "{$c[0]} is " . ($c[1] === "notBetween" ? "outside " : "within ") . $this->inputName($ref[0]);
                     $optional = !empty($defs[$ref[0]]["allowAll"]) ? $ref[0] : null;
+                } elseif ($c[2] === "" && ($c[1] === "=" || $c[1] === "!=")) {
+                    $text = "{$c[0]} is " . ($c[1] === "=" ? "" : "not ") . "empty";
+                    $optional = null;
                 } else {
                     $text = "{$c[0]} $op " . $this->operand($c[2]) . (isset($c[3]) ? " and " . $this->operand($c[3]) : "");
                     $upper = isset($c[3]) ? Params::reference($c[3]) : null;
@@ -462,7 +465,7 @@ class Explainer
         case "cube":
             $aggs = array();
             foreach ((array)$p as $k => $v) {
-                if ($k !== "row" && $k !== "column") {
+                if ($k !== "row" && $k !== "column" && $k !== "emptyValue") {
                     $aggs[] = "$k of $v";
                 }
             }

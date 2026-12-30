@@ -124,7 +124,7 @@ Each store is exactly one of:
 | `accumulate` | `{"runningTotal": "sales"}`: running total |
 | `difference` | `{"change": "sales"}`: change from the previous row |
 | `pivot` | `{"rows": ["year"], "columns": ["productLine"], "aggregates": {"sum": ["sales"]}}`: only for a `PivotTable` (koolreport/pivot); for a Table or chart use `cube` |
-| `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional (koolreport/cube) |
+| `cube` | `{"row": "country", "column": "status", "count": "orderNumber"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional. A cell without rows is 0, or empty with `"emptyValue": null` (koolreport/cube) |
 | `copy` | `{"original": "amount"}`: a new column with the values of another |
 | `rowNumber` | `{"rank": 1}`: the row number, starting at 1 |
 | `textCase` | `{"upper": ["code"], "first-cap": ["name"]}`; cases `upper` `lower` `first-cap` `all-cap` |
@@ -312,7 +312,7 @@ The top-level `exports` lists the files the report can be downloaded as, by name
 An export node without `data` links to them:
 
 ```json
-"layout": [{"export": ["pdf-1", "pdf-2", "excel-1"]}, ...],
+"layout": [{"export": ["pdf-1", "pdf-2", "excel-1"]}],
 "exports": {
   "pdf-1": {"type": "pdf"},
   "pdf-2": {"type": "pdf", "title": "For the board", "orientation": "landscape", "layout": [{"widget": "Table", "data": "totals"}]},

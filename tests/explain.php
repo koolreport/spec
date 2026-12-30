@@ -131,6 +131,9 @@ foreach (array(
     check("rejects: " . $c[0], hasError($errors, $c[3], $c[4]), implode(" | ", $errors));
 }
 
+$empty = Explainer::explain(mutate($explainSpec, "data.sales.steps", array(array("filter" => array(array("region", "=", ""), array("amount", "!=", ""))))));
+check("explain: empty and not empty", strpos($empty, "where region is empty, and amount is not empty") !== false, $empty);
+
 // SQL laid out for reading; quoted text is never broken
 $sql = Explainer::formatSql("SELECT a, 'x FROM y WHERE z' AS t FROM orders o JOIN customers c ON c.id = o.cid WHERE o.status IN (:s) GROUP BY a ORDER BY a DESC");
 check("formatSql: breaks before clauses", $sql === "SELECT a, 'x FROM y WHERE z' AS t\nFROM orders o\nJOIN customers c ON c.id = o.cid\nWHERE o.status IN (:s)\nGROUP BY a\nORDER BY a DESC", $sql);

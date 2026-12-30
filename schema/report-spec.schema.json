@@ -1057,6 +1057,11 @@
                 "description": "One column per value of this column",
                 "type": "string"
               },
+              "emptyValue": {
+                "title": "Empty cells",
+                "description": "What a cell without rows holds: 0 unless given here, null for an empty cell",
+                "type": ["number", "null"]
+              },
               "sum": {
                 "title": "Sum",
                 "description": "The column to aggregate in each cell (sum)",
@@ -1116,7 +1121,7 @@
                 ]
               }
             ],
-            "x-doc": "`{\"row\": \"country\", \"column\": \"status\", \"count\": \"orderNumber\"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional (koolreport/cube)",
+            "x-doc": "`{\"row\": \"country\", \"column\": \"status\", \"count\": \"orderNumber\"}`: rows by country, one column per status, and `{{all}}`; `row` and `column` are each optional. A cell without rows is 0, or empty with `\"emptyValue\": null` (koolreport/cube)",
             "x-process": "koolreport\\cube\\processes\\Cube"
           },
           "note": {

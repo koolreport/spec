@@ -1208,7 +1208,13 @@ class SpecReport extends \koolreport\KoolReport
                 $params[$key] = $this->dataStore($node["data"])->get(0, $node[$key]);
             }
         }
+        if (Registry::widgetClass($node["widget"]) === Names::TABLES[0] && !isset($params["emptyValue"])) {
+            $params["emptyValue"] = "";   // what the database does not know is no 0
+        }
         if (Registry::widgetClass($node["widget"]) === "koolreport\\widgets\\koolphp\\Card") {
+            if (isset($node["baseValue"]) && !isset($params["cssStyle"])) {
+                $params["cssStyle"] = array("indicator" => "color:#666");   // whether more is good or bad, nobody said
+            }
             unset($params["dataSource"], $params["dataStore"]);
         }
         $strict = !empty($this->specOptions["strict"]);

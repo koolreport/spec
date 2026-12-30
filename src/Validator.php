@@ -1720,8 +1720,12 @@ class Validator
             if ($columnMap("{\"row\": column, \"column\": column, aggregate: column}")) {
                 $aggregates = 0;
                 foreach ($p as $k => $v) {
-                    if ($k !== "row" && $k !== "column" && !in_array($k, Registry::$aggregates, true)) {
-                        $this->error("$path.$k", "unknown key; use row, column and an aggregate: " . implode(", ", Registry::$aggregates));
+                    if ($k === "emptyValue") {
+                        if ($v !== null && !is_int($v) && !is_float($v)) {
+                            $this->error("$path.$k", "must be a number, or null for an empty cell");
+                        }
+                    } elseif ($k !== "row" && $k !== "column" && !in_array($k, Registry::$aggregates, true)) {
+                        $this->error("$path.$k", "unknown key; use row, column, emptyValue and an aggregate: " . implode(", ", Registry::$aggregates));
                     } elseif (!is_string($v)) {
                         $this->error("$path.$k", "must be a column name");
                     } elseif ($k !== "row" && $k !== "column") {

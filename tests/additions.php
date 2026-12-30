@@ -83,6 +83,14 @@ $cases = array(
         },
         "cross-tab of the whole table",
     ),
+    "cube with empty cells" => array(
+        array(array("cube" => array("row" => "name", "column" => "age", "sum" => "income", "emptyValue" => null))),
+        function ($rows) {
+            $first = $rows[0];
+            return count(array_filter($first, function ($v) { return $v === null; })) === count($first) - 3 && count($first) > 3 && !in_array(0, $first, true);
+        },
+        "rows by name and columns by age, sum of income (total",
+    ),
     "cube with a row only" => array(
         array(array("cube" => array("row" => "name", "count" => "age"))),
         function ($rows) {
@@ -138,6 +146,8 @@ $invalid = array(
     "columnsSort object" => array(array("columnsSort" => array("{name}" => "asc")), "data.d.steps[0].columnsSort", "\"asc\" or \"desc\""),
     "jsonSpread empty" => array(array("jsonSpread" => array()), "data.d.steps[0].jsonSpread", "list of columns"),
     "jsonSpread keys not a list" => array(array("jsonSpread" => array("info" => "city")), "data.d.steps[0].jsonSpread.info", "list of the JSON keys"),
+    "cube emptyValue a text" => array(array("cube" => array("row" => "name", "sum" => "age", "emptyValue" => "-")), "data.d.steps[0].cube.emptyValue", "null for an empty cell"),
+    "cube only with emptyValue" => array(array("cube" => array("row" => "name", "emptyValue" => null)), "data.d.steps[0].cube", "needs an aggregate"),
     "cube without aggregate" => array(array("cube" => array("row" => "name")), "data.d.steps[0].cube", "needs an aggregate"),
     "cube unknown key" => array(array("cube" => array("row" => "name", "sum" => "age", "rows" => "x")), "data.d.steps[0].cube.rows", "unknown key"),
     "PivotTable without a pivot step" => array(array("group" => array("by" => array("name"), "sum" => array("income"))), "layout[0].data", "a PivotTable shows a store whose last step is \"pivot\"", array("widget" => "pivot.PivotTable")),

@@ -230,6 +230,20 @@ class Excel
         return array("sheets" => $sheets);
     }
 
+    /** Whether a table of the page has a row of totals: as the page does it, also without "showFooter" when a column has a total */
+    protected static function totals($node)
+    {
+        if (isset($node["showFooter"])) {
+            return (bool)$node["showFooter"];
+        }
+        foreach (isset($node["columns"]) && is_array($node["columns"]) ? $node["columns"] : array() as $settings) {
+            if (is_array($settings) && (isset($settings["footer"]) || isset($settings["footerText"]))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     protected static function draftBlocks($sheet)
     {
         $node = $sheet["table"];
@@ -241,7 +255,7 @@ class Excel
         } else {
             $sorting = $node === null ? array() : static::sorting($node, $sheet["columns"]);
             $table += ($sheet["columns"] !== null ? array("columns" => static::draftColumns($sheet)) : array()) + ($sorting ? array("sorting" => $sorting) : array())
-                + (!empty($node["showFooter"]) ? array("showFooter" => true) : array());
+                + (static::totals($node) ? array("showFooter" => true) : array());
         }
         $whens = array();   // data that only charts show: hidden with them, when all are
         foreach ($node === null ? $sheet["nodes"] : array($node) as $n) {

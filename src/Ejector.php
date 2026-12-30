@@ -1708,6 +1708,12 @@ PHP;
             }
             $lines[] = "    \"dataSource\" => $source,";
         }
+        if (ltrim($class, "\\") === Names::TABLES[0] && !isset($node["emptyValue"])) {
+            $lines[] = "    \"emptyValue\" => \"\",   // what the database does not know is no 0";
+        }
+        if (Registry::widgetClass($node["widget"]) === "koolreport\\widgets\\koolphp\\Card" && isset($node["baseValue"]) && !isset($node["cssStyle"])) {
+            $lines[] = "    \"cssStyle\" => array(\"indicator\" => \"color:#666\"),   // the change: whether more is good or bad, nobody said";
+        }
         if (!empty($this->options["strict"]) && in_array(Registry::widgetClass($node["widget"]), Names::TABLES, true)) {
             $lines[] = "    \"escapeHtml\" => true,   // names and texts of the data may have HTML in them: shown as text";
         }
@@ -1817,6 +1823,9 @@ PHP;
                 }
             } elseif ($type === "number" || $type === "integer") {
                 $settings["type"] = "number";
+            }
+            if ($widget === "Select2") {
+                $settings["attributes"] = array("style" => "min-width:200px");   // else as narrow as its first choice
             }
             $isParent = false;
             foreach ($this->defs as $other) {
